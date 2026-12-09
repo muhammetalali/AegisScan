@@ -7,7 +7,7 @@ import pytest
 from django.core.management import call_command
 from django.core.management.base import CommandError
 
-from compliance.models import ComplianceFramework, ComplianceControl
+from django_project.compliance.models import ComplianceFramework, ComplianceControl
 
 pytestmark = pytest.mark.django_db
 
@@ -57,6 +57,6 @@ def test_import_framework_catalog_is_idempotent(tmp_path: Path):
 
 def test_import_framework_catalog_rejects_invalid_payload(tmp_path: Path):
     catalog = tmp_path / 'invalid.json'
-    catalog.write_text(json.dumps({'framework_type': 'iso_27001'}), encoding='utf-8')
+    catalog.write_text(json.dumps(_catalog('invalid')), encoding='utf-8')
     with pytest.raises(CommandError):
         call_command('import_framework_catalog', file=str(catalog))
