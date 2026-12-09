@@ -57,6 +57,6 @@ def test_import_framework_catalog_is_idempotent(tmp_path: Path):
 
 def test_import_framework_catalog_rejects_invalid_payload(tmp_path: Path):
     catalog = tmp_path / 'invalid.json'
-    catalog.write_text(json.dumps(_catalog('invalid')), encoding='utf-8')
+    catalog.write_text(json.dumps({'framework_type': 'iso_27001'}), encoding='utf-8')
     with pytest.raises(CommandError):
         call_command('import_framework_catalog', file=str(catalog))
