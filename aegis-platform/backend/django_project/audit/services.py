@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import threading
 import ipaddress
 from contextlib import contextmanager
@@ -14,18 +15,75 @@ _CHAIN_LOCK_KEY = 0x4145474953415544
 _LOCAL_CHAIN_LOCK = threading.Lock()
 
 
-def client_ip_from_request(request: Any) -> str:
-    meta = getattr(request, 'META', {})
-    forwarded = meta.get('HTTP_X_FORWARDED_FOR', '')
-    candidates = [value.strip() for value in forwarded.split(',') if value.strip()]
-    candidates.append(meta.get('HTTP_X_REAL_IP', '').strip())
-    candidates.append(meta.get('REMOTE_ADDR', '').strip())
-    for candidate in candidates:
+def _get_trusted_proxies() -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
+    raw = os.getenv('AEGIS_TRUSTED_PROXIES', '').strip()
+    if not raw:
+        return []
+    networks = []
+    for item in raw.split(','):
+        item = item.strip()
+        if not item:
+            continue
         try:
-            ipaddress.ip_address(candidate)
-            return candidate
+            if '/' in item:
+                networks.append(ipaddress.ip_network(item, strict=False))
+            else:
+                address = ipaddress.ip_address(item)
+                suffix = '/128' if address.version == 6 else '/32'
+                networks.append(ipaddress.ip_network(item + suffix, strict=False))
         except ValueError:
             continue
+    return networks
+
+
+def _is_trusted_proxy(ip_str: str, networks: list[ipaddress.IPv4Network | ipaddress.IPv6Network]) -> bool:
+    try:
+        addr = ipaddress.ip_address(ip_str)
+    except ValueError:
+        return False
+    return any(addr in network for network in networks)
+
+
+def client_ip_from_request(request: Any) -> str:
+    meta = getattr(request, 'META', {})
+
+    # Priority 1: X-Real-IP set by the trusted Nginx front-end proxy.
+    x_real_ip = meta.get('HTTP_X_REAL_IP', '').strip()
+    if x_real_ip:
+        try:
+            ipaddress.ip_address(x_real_ip)
+            return x_real_ip
+        except ValueError:
+            pass
+
+    # Priority 2: REMOTE_ADDR from the immediate connection.
+    # When trusted proxies are configured and REMOTE_ADDR is one of them,
+    # defer to X-Forwarded-For to find the original client.
+    trusted_proxies = _get_trusted_proxies()
+    remote_addr = meta.get('REMOTE_ADDR', '').strip()
+    if remote_addr:
+        try:
+            ipaddress.ip_address(remote_addr)
+        except ValueError:
+            remote_addr = ''
+        else:
+            if not trusted_proxies or not _is_trusted_proxy(remote_addr, trusted_proxies):
+                return remote_addr
+
+    # Priority 3: X-Forwarded-For only when the validated direct peer is an
+    # explicitly trusted proxy. Never trust XFF merely because proxy
+    # configuration exists: without a trusted peer it is attacker-controlled.
+    forwarded = meta.get('HTTP_X_FORWARDED_FOR', '')
+    candidates = [value.strip() for value in forwarded.split(',') if value.strip()]
+    if candidates and remote_addr and _is_trusted_proxy(remote_addr, trusted_proxies):
+        for candidate in reversed(candidates):
+            try:
+                ipaddress.ip_address(candidate)
+            except ValueError:
+                continue
+            if not _is_trusted_proxy(candidate, trusted_proxies):
+                return candidate
+
     return '127.0.0.1'
 
 
