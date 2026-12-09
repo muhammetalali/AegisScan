@@ -72,6 +72,21 @@ def _dotted(node: ast.AST | None) -> str:
     return ""
 
 
+def _dynamic_attribute_call(node: ast.Call) -> tuple[ast.AST | None, str]:
+    """Resolve ``getattr(receiver, 'method')(...)`` for mutation checks."""
+    call = node.func
+    if not (
+        isinstance(call, ast.Call)
+        and isinstance(call.func, ast.Name)
+        and call.func.id == "getattr"
+        and len(call.args) >= 2
+        and isinstance(call.args[1], ast.Constant)
+        and isinstance(call.args[1].value, str)
+    ):
+        return None, ""
+    return call.args[0], call.args[1].value
+
+
 def _contains_manager(node: ast.AST | None, model: str) -> bool:
     if node is None:
         return False
@@ -124,6 +139,21 @@ class MutationVisitor(ast.NodeVisitor):
         self.violations: list[Violation] = []
         self.tainted: dict[str, str] = {}
         self.state_tainted: dict[str, str] = {}
+        self.safe_configuration: set[str] = set()
+
+    @staticmethod
+    def _is_safe_configuration_call(value: ast.AST) -> bool:
+        if not isinstance(value, ast.Call):
+            return False
+        return _dotted(value.func).rsplit(".", 1)[-1] in {
+            "initialize_asset_configuration",
+            "replace_asset_configuration_preserving_authorization",
+        }
+
+    def _is_safe_configuration_value(self, value: ast.AST) -> bool:
+        return self._is_safe_configuration_call(value) or (
+            isinstance(value, ast.Name) and value.id in self.safe_configuration
+        )
 
     def add(self, node: ast.AST, code: str, detail: str) -> None:
         self.violations.append(
@@ -150,7 +180,7 @@ class MutationVisitor(ast.NodeVisitor):
             if isinstance(key, ast.Constant) and key.value in {"status", "state"}:
                 self.add(node, "AGOM-DIRECT-STATUS", f"{state} may only be written by {owner}")
 
-    def _check_target(self, node: ast.AST, target: ast.AST) -> None:
+    def _check_target(self, node: ast.AST, target: ast.AST, value: ast.AST | None = None) -> None:
         if self.path == ASSET_PROJECTION_OWNER:
             return
         if _is_authorized_subscript(target):
@@ -160,6 +190,8 @@ class MutationVisitor(ast.NodeVisitor):
                 "authorized projection is server-owned by asset authorization governance",
             )
         elif _is_asset_configuration_attr(target):
+            if value is not None and self._is_safe_configuration_value(value):
+                return
             self.add(
                 node,
                 "AGOM-ASSET-CONFIG-REPLACE",
@@ -169,6 +201,7 @@ class MutationVisitor(ast.NodeVisitor):
     def visit_Assign(self, node: ast.Assign) -> None:
         direct_state = _dotted(node.value)
         manager_models = [model for model in LEDGER_OWNERS if _contains_manager(node.value, model)]
+        safe_configuration = self._is_safe_configuration_call(node.value)
         for target in node.targets:
             for name in _target_names(target):
                 if manager_models:
@@ -179,8 +212,12 @@ class MutationVisitor(ast.NodeVisitor):
                     self.state_tainted[name] = direct_state
                 else:
                     self.state_tainted.pop(name, None)
+                if safe_configuration:
+                    self.safe_configuration.add(name)
+                else:
+                    self.safe_configuration.discard(name)
             self._check_status_target(node, target, node.value)
-            self._check_target(node, target)
+            self._check_target(node, target, node.value)
         self.generic_visit(node)
 
     def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
@@ -197,22 +234,32 @@ class MutationVisitor(ast.NodeVisitor):
                 else:
                     self.state_tainted.pop(name, None)
             self._check_status_target(node, node.target, node.value)
-        self._check_target(node, node.target)
+        self._check_target(node, node.target, node.value)
         self.generic_visit(node)
 
     def visit_Call(self, node: ast.Call) -> None:
-        method = node.func.attr if isinstance(node.func, ast.Attribute) else ""
+        dynamic_receiver, dynamic_method = _dynamic_attribute_call(node)
+        if isinstance(node.func, ast.Attribute):
+            receiver = node.func.value
+            method = node.func.attr
+        else:
+            receiver = dynamic_receiver
+            method = dynamic_method
+        state_models = {state.split(".", 1)[0] for state in TERMINAL_STATE_OWNERS}
+        is_domain_write = method in WRITE_METHODS or (
+            isinstance(node.func, ast.Name) and node.func.id in state_models | {"Asset"}
+        )
         if method in WRITE_METHODS:
             for model, owner in LEDGER_OWNERS.items():
-                if _contains_manager(node.func.value if isinstance(node.func, ast.Attribute) else None, model):
+                if _contains_manager(receiver, model):
                     if self.path != owner:
                         self.add(
                             node,
                             "AGOM-LEDGER-WRITE",
                             f"{model}.{method} write may only occur in {owner}",
                         )
-            if isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name):
-                model = self.tainted.get(node.func.value.id)
+            if isinstance(receiver, ast.Name):
+                model = self.tainted.get(receiver.id)
                 if model and self.path != LEDGER_OWNERS[model]:
                     self.add(
                         node,
@@ -220,18 +267,16 @@ class MutationVisitor(ast.NodeVisitor):
                         f"tainted {model} instance/query write may only occur in {LEDGER_OWNERS[model]}",
                     )
 
-        if isinstance(node.func, ast.Attribute) and node.func.attr in {"save", "delete"}:
-            if isinstance(node.func.value, ast.Name):
-                model = self.tainted.get(node.func.value.id)
-                if model and self.path != LEDGER_OWNERS[model]:
-                    self.add(
-                        node,
-                        "AGOM-LEDGER-WRITE",
-                        f"{model} instance {node.func.attr} may only occur in {LEDGER_OWNERS[model]}",
-                    )
+        if method in {"save", "delete"} and isinstance(receiver, ast.Name):
+            model = self.tainted.get(receiver.id)
+            if model and self.path != LEDGER_OWNERS[model]:
+                self.add(
+                    node,
+                    "AGOM-LEDGER-WRITE",
+                    f"{model} instance {method} may only occur in {LEDGER_OWNERS[model]}",
+                )
 
-        if isinstance(node.func, ast.Attribute) and node.func.attr == "delete" and self.path != ASSET_DELETE_OWNER:
-            receiver = node.func.value
+        if method == "delete" and self.path != ASSET_DELETE_OWNER:
             direct_asset_name = isinstance(receiver, ast.Name) and receiver.id in {
                 "asset", "locked_asset", "current_asset",
             }
@@ -254,14 +299,15 @@ class MutationVisitor(ast.NodeVisitor):
         for kw in node.keywords:
             state = self._state_value(kw.value)
             owner = TERMINAL_STATE_OWNERS.get(state)
-            if kw.arg in {"status", "state"} and owner and self.path != owner:
+            if is_domain_write and kw.arg in {"status", "state"} and owner and self.path != owner:
                 self.add(
                     node,
                     "AGOM-DIRECT-STATUS",
                     f"{state} may only be written by {owner}",
                 )
             if (
-                kw.arg == "configuration"
+                is_domain_write
+                and kw.arg == "configuration"
                 and self.path != ASSET_PROJECTION_OWNER
                 and _contains_string_key(kw.value, "authorized")
             ):
@@ -287,6 +333,10 @@ def is_production_python(path: Path) -> bool:
     if "/migrations/" in rel or "/tests/" in rel:
         return False
     name = path.name
+    # Only explicitly named isolated reality/e2e harnesses are exempt. Ordinary
+    # operational scripts remain subject to the same mutation guard as runtime.
+    if "/scripts/" in rel and (name.endswith("_reality.py") or name.endswith("_e2e.py")):
+        return False
     if name.startswith("test_") or name.endswith("_test.py"):
         return False
     return True

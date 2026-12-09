@@ -70,11 +70,13 @@ describe('owner-only company account UI',()=>{
     fireEvent.click(await screen.findByText(/staff@company.invalid/))
     fireEvent.click(screen.getByText('Activate employee'))
     await waitFor(()=>expect(post).toHaveBeenCalledWith('/auth/users/staff-1/activate/',{}))
+    await waitFor(()=>expect(screen.getByRole('button',{name:'Save permissions'})).toHaveProperty('disabled',false))
     fireEvent.click(screen.getByText('Save permissions'))
     await waitFor(()=>expect(patch).toHaveBeenCalledWith('/auth/users/staff-1/',{
       role:'admin',granted_permissions:['project.read'],enabled_scan_types:['url'],enabled_pages:['/projects'],
     }))
     fireEvent.change(screen.getByLabelText('Replacement employee password'),{target:{value:'New-Secret-Password!2026'}})
+    await waitFor(()=>expect(screen.getByRole('button',{name:'Set new password'})).toHaveProperty('disabled',false))
     fireEvent.click(screen.getByText('Set new password'))
     await waitFor(()=>expect(post).toHaveBeenCalledWith('/auth/users/staff-1/set_password/',{password:'New-Secret-Password!2026'}))
   })

@@ -80,6 +80,47 @@ def validate_code_target(target: str) -> str:
     return str(path)
 
 
+def _get_semgrep_allowed_roots() -> tuple[Path, ...]:
+    raw = os.getenv('AEGIS_SEMGREP_UPLOAD_ROOT', '/var/lib/aegis-semgrep/uploads')
+    roots: list[Path] = []
+    for item in raw.split(','):
+        item = item.strip()
+        if not item:
+            continue
+        candidate = Path(item).expanduser()
+        if not candidate.is_absolute():
+            raise ValueError(f'Semgrep allowed root must be absolute: {item}')
+        roots.append(candidate.resolve())
+    if not roots:
+        raise ValueError('No Semgrep allowed roots configured')
+    return tuple(roots)
+
+
+def validate_semgrep_local_path(target: str, *, allowed_roots: tuple[str, ...] | None = None) -> str:
+    """Validate a local Semgrep path is within explicit allowed roots.
+
+    Rejects symlinks, parent-directory traversal (..), and any path that
+    resolves outside the configured upload roots.  Git-clone snapshots are
+    validated separately via :func:`validate_code_target` and must not be
+    passed through this helper.
+    """
+    path_str = validate_code_target(target)
+    path = Path(path_str)
+
+    if allowed_roots is not None:
+        roots = tuple(Path(r).resolve() for r in allowed_roots)
+    else:
+        roots = _get_semgrep_allowed_roots()
+
+    for root in roots:
+        try:
+            path.relative_to(root)
+            return str(path)
+        except ValueError:
+            continue
+    raise ValueError(f'Semgrep local path is outside allowed roots: {path}')
+
+
 def _validate_masscan_interface(value: str) -> str:
     interface = value.strip()
     if not _INTERFACE_RE.fullmatch(interface):
@@ -257,6 +298,11 @@ def run_nuclei(target: str, timeout: int = 600, state_getter: Callable[[], str] 
 
 
 def run_semgrep(target: str, timeout: int = 600, state_getter: Callable[[], str] | None = None) -> ScanResult:
+    """Run the internal primitive after the caller establishes path provenance.
+
+    Client-originated local paths pass through ``validate_semgrep_local_path``;
+    isolated git snapshots intentionally use ``validate_code_target`` instead.
+    """
     path = validate_code_target(target)
     executable = shutil.which('semgrep')
     if not executable:

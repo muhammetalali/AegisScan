@@ -3,7 +3,7 @@ from __future__ import annotations
 import copy
 import unittest
 
-from .wstg_observation_lineage import (
+from fastapi_app.services.wstg_observation_lineage import (
     attach_wstg_evidence_metadata,
     attach_wstg_finding_lineage,
     wstg_observation_lineage,

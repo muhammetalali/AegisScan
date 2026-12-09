@@ -25,6 +25,11 @@ def valid_environment(tmp_path: Path) -> dict[str, str]:
         b"0123456789abcdef0123456789abcdef",
     )
     alert_token = _private(tmp_path / "alert-receiver-token", b"t" * 64 + b"\n")
+    runtime_uid = os.getuid() or 10001
+    runtime_gid = os.getgid() or 10001
+    if os.getuid() == 0:
+        os.chown(credentials, runtime_uid, runtime_gid)
+        os.chown(encryption_key, runtime_uid, runtime_gid)
     return {
         "DEBUG": "False",
         "SECRET_KEY": "django-" + "a" * 40,
@@ -65,8 +70,8 @@ def valid_environment(tmp_path: Path) -> dict[str, str]:
         "AEGIS_BACKUP_S3_ADDRESSING_STYLE": "path",
         "AEGIS_BACKUP_REQUIRE_VERSIONING": "true",
         "AEGIS_BACKUP_INTERVAL_SECONDS": "86400",
-        "AEGIS_BACKUP_RUNTIME_UID": str(os.getuid()),
-        "AEGIS_BACKUP_RUNTIME_GID": str(os.getgid()),
+        "AEGIS_BACKUP_RUNTIME_UID": str(runtime_uid),
+        "AEGIS_BACKUP_RUNTIME_GID": str(runtime_gid),
         "AEGIS_BACKUP_S3_CREDENTIALS_FILE": credentials,
         "AEGIS_BACKUP_ENCRYPTION_KEY_FILE": encryption_key,
     }

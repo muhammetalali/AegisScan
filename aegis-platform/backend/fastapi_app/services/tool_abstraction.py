@@ -4,7 +4,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from .scanner_adapters import ScanResult, run_masscan, run_nmap, run_nuclei, run_semgrep, validate_authorized_target, validate_authorized_web_target, validate_code_target
+from .scanner_adapters import ScanResult, run_masscan, run_nmap, run_nuclei, run_semgrep, validate_authorized_target, validate_authorized_web_target, validate_semgrep_local_path
 
 
 @dataclass(frozen=True)
@@ -70,7 +70,7 @@ class SemgrepCodeScanner(CodeScanner):
     name = 'semgrep'
     def run(self, request: ToolRequest, timeout: int = 600, state_getter: Callable[[], str] | None = None) -> ScanResult:
         if request.authorized is not True: raise PermissionError('Execution blocked: target is not explicitly authorized')
-        return run_semgrep(validate_code_target(request.target), timeout=timeout, state_getter=state_getter)
+        return run_semgrep(validate_semgrep_local_path(request.target), timeout=timeout, state_getter=state_getter)
 
 
 class UnsupportedADScanner(ADScanner):

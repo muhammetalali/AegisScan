@@ -229,6 +229,22 @@ jobs:
         working-directory: aegis-platform/frontend
         run: npx tsc --noEmit
 
+      - name: Frontend unit tests
+        working-directory: aegis-platform/frontend
+        run: npm test -- --run
+
+      - name: Frontend lint
+        working-directory: aegis-platform/frontend
+        run: npm run lint
+
+      - name: UI contract audit
+        working-directory: aegis-platform/frontend
+        run: npm run audit:ui
+
+      - name: Localization audit
+        working-directory: aegis-platform/frontend
+        run: npm run i18n:audit
+
       - name: Build
         working-directory: aegis-platform/frontend
         run: npm run build
