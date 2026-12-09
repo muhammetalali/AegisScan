@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from assets.models import Asset, AssetRelationship
+from django_project.assets.models import Asset, AssetRelationship
 from enterprise.models import AttackPath
 from django_project.projects.models import Project
 from django_project.scans.models import Scan
