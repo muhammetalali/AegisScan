@@ -10,10 +10,9 @@ def test_launcher_uses_project_membership_instead_of_owner_staff_only():
 
 def test_launcher_copy_hides_governance_friction():
     source = (ROOT / "aegis-platform/frontend/src/pages/assessments/AssessmentLauncher.tsx").read_text()
-    assert "Ready to run · setup is automatic" in source
-    assert "Project access verified automatically" in source
-    assert "Bind target to project" in source
-    assert "Open required private path automatically" in source
+    assert "AegisScan chooses the eligible scanners and saves results automatically" in source
+    assert "Assets, authorized scope and evidence are handled automatically by the existing platform." in source
+    assert "No prior scan is required." in source
     assert "Single-operator lab · scope activates automatically" not in source
 
 
@@ -26,7 +25,7 @@ def test_asset_scan_uses_existing_governed_capability_planner():
     assert "useState(requestedProjectId)" in scan_page
     assert "useState(requestedAssetId)" in scan_page
     assert 'apiContractPaths.capabilityPlan(assetId)' in scan_page
-    assert 'apiContractPaths.capabilityExecute(capabilityId)' in scan_page
+    assert 'apiContractPaths.capabilityExecute(resolvedCapabilityId)' in scan_page
 
 
 def test_asset_deletion_requires_explicit_confirmation():
