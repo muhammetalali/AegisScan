@@ -11,7 +11,8 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, Query
 from pydantic import BaseModel, Field
 
 from ..core.security import verify_token
-from ..core.dependencies import get_current_user, project_access_q
+from ..core.dependencies import get_current_user, project_access_q, require_permission
+from django_project.users.models import Permission
 from ..services.asset_authorization_governance import (
     AssetAuthorizationGovernanceError,
     delete_asset_if_lineage_free,
@@ -128,7 +129,7 @@ def _get_asset(asset_id: str, user_id: str):
 
 
 @router.get('/', response_model=List[AssetResponse])
-async def list_assets(project_id: Optional[str]=None, asset_type: Optional[str]=None, environment: Optional[str]=None, criticality: Optional[str]=None, is_active: Optional[bool]=None, search: Optional[str]=None, limit: int=Query(50,ge=1,le=200), offset: int=Query(0,ge=0), user=Depends(get_current_user)):
+async def list_assets(project_id: Optional[str]=None, asset_type: Optional[str]=None, environment: Optional[str]=None, criticality: Optional[str]=None, is_active: Optional[bool]=None, search: Optional[str]=None, limit: int=Query(50,ge=1,le=200), offset: int=Query(0,ge=0), user=Depends(require_permission(Permission.ASSET_READ))):
     assets = await _accessible_assets(
         str(user.get('user_id')), project_id,
         asset_type=asset_type, environment=environment, criticality=criticality,
@@ -155,12 +156,12 @@ def _create_asset(data: AssetCreate, user_id: str):
 
 
 @router.post('/', response_model=AssetResponse, status_code=201)
-async def create_asset(asset: AssetCreate, user=Depends(get_current_user)):
+async def create_asset(asset: AssetCreate, user=Depends(require_permission(Permission.ASSET_CREATE))):
     return _asset_response(await _create_asset(asset,str(user.get('user_id'))))
 
 
 @router.get('/{asset_id}', response_model=AssetResponse)
-async def get_asset(asset_id: str, user=Depends(get_current_user)):
+async def get_asset(asset_id: str, user=Depends(require_permission(Permission.ASSET_READ))):
     asset=await _get_asset(asset_id,str(user.get('user_id')))
     if not asset: raise HTTPException(status_code=404,detail='Asset not found')
     return _asset_response(asset)
@@ -192,7 +193,8 @@ def _get_asset_sync(asset_id: str,user_id: str):
 
 
 @router.patch('/{asset_id}', response_model=AssetResponse)
-async def update_asset(asset_id: str, update: AssetUpdate, user=Depends(get_current_user)): return _asset_response(await _update_asset(asset_id,update,str(user.get('user_id'))))
+async def update_asset(asset_id: str, update: AssetUpdate, user=Depends(require_permission(Permission.ASSET_UPDATE))):
+    return _asset_response(await _update_asset(asset_id,update,str(user.get('user_id'))))
 
 
 @sync_to_async
@@ -206,12 +208,12 @@ def _delete_asset(asset_id: str,user_id: str):
 
 
 @router.delete('/{asset_id}')
-async def delete_asset(asset_id: str,user=Depends(get_current_user)):
+async def delete_asset(asset_id: str,user=Depends(require_permission(Permission.ASSET_DELETE))):
     await _delete_asset(asset_id,str(user.get('user_id'))); return {'deleted':True,'asset_id':asset_id}
 
 
 @router.post('/{asset_id}/scan')
-async def scan_asset(asset_id: str, scan_type: Optional[str]=None, depth: str='standard', user=Depends(get_current_user), idempotency_key: Optional[str]=None):
+async def scan_asset(asset_id: str, scan_type: Optional[str]=None, depth: str='standard', user=Depends(require_permission(Permission.SCAN_CREATE)), idempotency_key: Optional[str]=None):
     asset=await _get_asset(asset_id,str(user.get('user_id')))
     if not asset: raise HTTPException(status_code=404,detail='Asset not found')
     if not asset.is_active: raise HTTPException(status_code=409,detail='Asset is inactive and cannot be scanned')
@@ -254,14 +256,14 @@ def _technologies(asset_id: str,user_id: str):
 
 
 @router.get('/{asset_id}/technologies')
-async def get_asset_technologies(asset_id: str,user=Depends(get_current_user)):
+async def get_asset_technologies(asset_id: str,user=Depends(require_permission(Permission.ASSET_READ))):
     technologies=await _technologies(asset_id,str(user.get('user_id')))
     if technologies is None: raise HTTPException(status_code=404,detail='Asset not found')
     return [{'id':str(t.id),'name':t.name,'version':t.version,'category':t.category,'confidence':t.confidence,'source':t.source,'evidence':t.evidence,'detected_at':t.detected_at.isoformat()} for t in technologies]
 
 
 @router.post('/{asset_id}/technologies')
-async def add_technology(asset_id: str,name: str,version: str='',category: str='unknown',confidence: float=0.0,user=Depends(get_current_user)):
+async def add_technology(asset_id: str,name: str,version: str='',category: str='unknown',confidence: float=0.0,user=Depends(require_permission(Permission.ASSET_UPDATE))):
     from django_project.assets.models import TechnologyFingerprint
     asset=await _get_asset(asset_id,str(user.get('user_id')))
     if not asset: raise HTTPException(status_code=404,detail='Asset not found')
@@ -269,7 +271,7 @@ async def add_technology(asset_id: str,name: str,version: str='',category: str='
 
 
 @router.get('/{asset_id}/relationships')
-async def get_asset_relationships(asset_id: str,user=Depends(get_current_user)):
+async def get_asset_relationships(asset_id: str,user=Depends(require_permission(Permission.ASSET_READ))):
     from django_project.assets.models import AssetRelationship
     asset=await _get_asset(asset_id,str(user.get('user_id')))
     if not asset: raise HTTPException(status_code=404,detail='Asset not found')
@@ -277,7 +279,7 @@ async def get_asset_relationships(asset_id: str,user=Depends(get_current_user)):
 
 
 @router.post('/{asset_id}/relationships')
-async def add_relationship(asset_id: str,target_id: str,relationship_type: str,user=Depends(get_current_user)):
+async def add_relationship(asset_id: str,target_id: str,relationship_type: str,user=Depends(require_permission(Permission.ASSET_UPDATE))):
     from django_project.assets.models import AssetRelationship
     source=await _get_asset(asset_id,str(user.get('user_id'))); target=await _get_asset(target_id,str(user.get('user_id')))
     if not source or not target or source.project_id!=target.project_id: raise HTTPException(status_code=404,detail='Source or target asset not found')
@@ -298,7 +300,7 @@ def _normalize_import_row(row: dict[str,object],project_id: str) -> AssetCreate:
 
 
 @router.post('/bulk-import', response_model=List[AssetResponse], status_code=201)
-async def bulk_import_assets(project_id: str,file: UploadFile=File(...),user=Depends(get_current_user)):
+async def bulk_import_assets(project_id: str,file: UploadFile=File(...),user=Depends(require_permission(Permission.ASSET_CREATE))):
     user_id=str(user.get('user_id'))
     if not await _has_project_access(project_id,user_id): raise HTTPException(status_code=404,detail='Project not found or inaccessible')
     raw=await file.read()
