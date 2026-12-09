@@ -88,7 +88,8 @@ def test_failed_login_persists_semantic_attempt_and_hash_linked_audit():
         '/api/v1/auth/login/',
         {'email': 'failed-login@example.invalid', 'password': 'Wrong-Password-123!'},
         HTTP_X_CSRFTOKEN=csrf_token,
-        HTTP_X_FORWARDED_FOR='203.0.113.9, invalid-hop',
+        HTTP_X_REAL_IP='203.0.113.9',
+        HTTP_X_FORWARDED_FOR='198.51.100.7, invalid-hop',
     )
 
     assert response.status_code == 401
@@ -106,6 +107,7 @@ def test_failed_login_persists_semantic_attempt_and_hash_linked_audit():
 
 @pytest.mark.django_db
 def test_login_accepts_configured_reverse_proxy_origin(settings):
+    settings.ALLOWED_HOSTS = ['nginx']
     settings.CSRF_TRUSTED_ORIGINS = ['http://nginx']
     User.objects.create_user(
         email='csrf-proxy@example.invalid',
