@@ -15,7 +15,7 @@ def test_general_assessment_entry_routes_to_existing_launcher_without_replacing_
 
     assert 'path="/assess"' in app
     assert 'path="/projects/:id/assess"' in app
-    assert "navigate(`/projects/${encodeURIComponent(selectedProject.id)}/assess`)" in entry
+    assert "<AssessmentLauncher projectOverride={project.id} preferredMode={preferredMode} />" in entry
     assert "id:'url' as Mode" in launcher
     assert "id:'file' as Mode" in launcher
     assert "'/assessment-launcher/file'" in launcher
@@ -23,14 +23,14 @@ def test_general_assessment_entry_routes_to_existing_launcher_without_replacing_
 
 
 def test_global_navigation_uses_assessment_entry_while_finding_validation_remains_specific():
-    layout = read("components/layout/Layout.tsx")
+    navigation = read("components/layout/navigation.ts")
     palette = read("components/layout/CommandPalette.tsx")
     dashboard = read("pages/Dashboard.tsx")
     projects = read("pages/projects/Projects.tsx")
     findings = read("pages/vulnerabilities/Vulnerabilities.tsx")
     assets = read("pages/assets/Assets.tsx")
 
-    assert "name: 'New Assessment', href: '/assess'" in layout
+    assert "name: 'New Assessment', href: '/assess'" in navigation
     assert "label:'New Assessment',href:'/assess'" in palette
     assert "t('New assessment'), '/assess'" in dashboard
     assert 'to="/assess"' in projects
@@ -68,14 +68,15 @@ def test_black_box_proves_governed_file_assessment_and_deactivation_guard() -> N
 
     assert "AEGIS_E2E_FILE_ACCEPTANCE" in e2e
     assert "AEGIS_E2E_FILE_REQUIRE_FINDING" in e2e
-    assert "'Assessment Launcher file prepare',{201}" in e2e
+    assert "f'Assessment Launcher {filename} prepare',{201}" in e2e
     assert "'code.semgrep'" in e2e
-    assert "CONTROLLED_LAUNCH_FILE_AUTH=AUTOMATIC" in e2e
-    assert "CONTROLLED_LAUNCH_FILE_AUTH=PENDING" in e2e
-    assert "CONTROLLED_LAUNCH_FILE_PREPARE=PASS" in e2e
+    assert "marker='CONTROLLED_LAUNCH_ZIP' if archive else 'CONTROLLED_LAUNCH_FILE'" in e2e
+    assert "f'{marker}_AUTH=AUTOMATIC'" in e2e
+    assert "f'{marker}_AUTH=PENDING'" in e2e
+    assert "f'{marker}_PREPARE=PASS'" in e2e
     assert "'Assessment Launcher file Semgrep execution',{202}" in e2e
-    assert "CONTROLLED_LAUNCH_FILE_EXECUTION=PASS" in e2e
-    assert "CONTROLLED_LAUNCH_FILE_FINDING=PASS" in e2e
+    assert "f'{marker}_EXECUTION=PASS'" in e2e
+    assert "f'{marker}_FINDING=PASS'" in e2e
     assert "'Deactivate file assessment asset',{200}" in e2e
     assert "'Reject inactive file assessment execution',{404}" in e2e
-    assert "CONTROLLED_LAUNCH_FILE_DEACTIVATION_GUARD=PASS" in e2e
+    assert "f'{marker}_DEACTIVATION_GUARD=PASS'" in e2e
