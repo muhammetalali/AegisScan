@@ -195,7 +195,7 @@ RUN apt-get update \
     && /opt/aegis-code-tools/bin/semgrep --version | grep -q '1.177.0' \
     && /opt/aegis-code-tools/bin/checkov --version | grep -q '3.3.16'
 COPY --from=trivy /usr/local/bin/trivy /usr/local/bin/trivy
-COPY --from=trufflehog /usr/bin/trufflehog /usr/bin/trufflehog
+COPY --from=trufflehog /usr/bin/trufflehog /usr/local/bin/trufflehog
 RUN trivy --version | grep -q '0.74.0' \
     && trufflehog --version 2>&1 | grep -q '3.97.1' \
     && python3 /opt/aegis-runner/profile_runtime_manifest.py \
