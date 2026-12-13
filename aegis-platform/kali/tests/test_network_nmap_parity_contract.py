@@ -16,8 +16,8 @@ def test_network_nmap_is_pinned_but_not_production_dispatched_during_parity():
     network = MANIFEST['profiles']['network']
     assert 'network.nmap' in network['capabilities']
     assert 'provider_dispatch' not in network
-    assert MANIFEST['tools']['nmap']['version'] == '7.99+dfsg-1kali1'
-    assert 'nmap=7.99+dfsg-1kali1' in DOCKERFILE
+    assert MANIFEST['tools']['nmap']['version'] == '7.991+dfsg-1kali1'
+    assert 'nmap=7.991+dfsg-1kali1' in DOCKERFILE
     assert "profile != 'recon'" in RUNTIME_BUILDER
 
 

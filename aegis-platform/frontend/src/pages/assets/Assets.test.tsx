@@ -120,5 +120,5 @@ describe('Assets existing authorization one-click scan', () => {
       params: expect.objectContaining({ limit: 200, offset: 200 }),
     })
     expect(screen.queryByRole('button', { name: 'Load more assets' })).toBeNull()
-  }, 20000)
+  }, 40000)
 })

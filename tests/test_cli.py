@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from importlib.metadata import version as distribution_version
 from pathlib import Path
 
 from typer.testing import CliRunner
@@ -9,6 +10,10 @@ from aegis.cli.main import app
 
 
 runner = CliRunner()
+
+
+def test_runtime_version_matches_distribution_metadata():
+    assert __version__ == distribution_version('aegis')
 
 
 def test_version_reports_build_identity_without_false_readiness():

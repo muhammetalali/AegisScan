@@ -7,7 +7,7 @@ import pytest
 from django.core.management import call_command
 from django.core.management.base import CommandError
 
-from compliance.models import ComplianceFramework, ComplianceControl
+from django_project.compliance.models import ComplianceFramework, ComplianceControl
 
 pytestmark = pytest.mark.django_db
 

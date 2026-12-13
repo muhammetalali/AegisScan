@@ -133,7 +133,7 @@ jobs:
             -f aegis-platform/kali/Dockerfile.profiles \
             .
           docker run --rm --entrypoint sh aegis-kali:network -c \
-            'nmap --version | grep -q "7.99" && command -v nmap >/dev/null'
+            'nmap --version | grep -q "7.991" && command -v nmap >/dev/null'
           docker run --rm --entrypoint cat aegis-kali:network \
             /opt/aegis-runner/runtime-manifest.json > runtime-manifest.json
           python - <<'PY'
@@ -143,7 +143,7 @@ jobs:
           assert runtime['dispatch_enabled'] is False, runtime
           assert runtime['dispatch_state']=='accepted-no-dispatch', runtime
           assert 'network.nmap' in runtime['profile_capabilities'], runtime
-          assert runtime['profile_tools']['nmap']['version']=='7.99+dfsg-1kali1', runtime
+          assert runtime['profile_tools']['nmap']['version']=='7.991+dfsg-1kali1', runtime
           PY
       - name: Start deterministic internal target and shared scanner namespace
         run: |
@@ -245,7 +245,7 @@ jobs:
           assert runtime['profile']=='network', runtime
           assert runtime['dispatch_state']=='accepted-no-dispatch', runtime
           assert runtime['tool']=='nmap', runtime
-          assert runtime['tool_version']=='7.99+dfsg-1kali1', runtime
+          assert runtime['tool_version']=='7.991+dfsg-1kali1', runtime
           privilege=runtime['linux_privilege']
           assert privilege['effective']=='0000000000002000', privilege
           assert privilege['permitted']=='0000000000002000', privilege

@@ -13,7 +13,7 @@ assert runtime['profile']=='network', runtime
 assert runtime['dispatch_enabled'] is False, runtime
 assert runtime['dispatch_state']=='accepted-no-dispatch', runtime
 assert 'network.nmap' in runtime['profile_capabilities'], runtime
-assert runtime['profile_tools']['nmap']['version']=='7.99+dfsg-1kali1', runtime
+assert runtime['profile_tools']['nmap']['version']=='7.991+dfsg-1kali1', runtime
 runtime['dispatch_enabled']=True
 runtime['dispatch_state']='semantic-network-provider'
 runtime['dispatch_capabilities']=['network.nmap']
