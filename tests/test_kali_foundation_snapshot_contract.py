@@ -11,8 +11,8 @@ def test_kali_foundation_pins_direct_dependency_boundary() -> None:
     text = DOCKERFILE.read_text(encoding="utf-8")
     assert "kalilinux/kali-rolling@sha256:" in text
     for pin in (
-        "ca-certificates=20260601", "coreutils=9.10-1", "jq=1.8.2-1",
-        "procps=2:4.0.6-3", "python3=3.14.7-3", "tini=0.19.0-6+b2",
+        "ca-certificates=20261130", "coreutils=9.12-0.3", "jq=1.8.2-1",
+        "procps=2:4.0.7-1.1", "python3=3.14.8-1", "tini=0.19.0-6+b3",
     ):
         assert pin in text
     assert text.count("dpkg-query -W") >= 6
@@ -59,16 +59,17 @@ def test_kali_foundation_uses_direct_authenticated_https_archive() -> None:
     assert "kali-last-snapshot" in text
 
 
-def test_web_profile_vendors_abi_matched_tls_perl_package_immutably() -> None:
+def test_web_profile_uses_kali_tls_perl_package_with_matching_abi() -> None:
     text = PROFILES.read_text(encoding="utf-8")
-    assert "snapshot.debian.org/file/02a5fe4cfa437be95b886c42ba1043fdc480978a" in text
-    assert "libnet-ssleay-perl_1.96-2_amd64.deb" in text
-    assert "sha256:72981b62a6d2b999a35d0f2836fde79689e9020f9fe1fd57139c52259d4c405d" in text
-    assert "/tmp/libnet-ssleay-perl.deb" in text
+    assert "perl=5.44.0-3" in text
+    assert "libnet-ssleay-perl=1.96-2+b1" in text
     assert "dpkg-query -W -f='${Version}' libnet-ssleay-perl" in text
-    assert '= "1.96-2"' in text
-    assert "libnet-ssleay-perl=1.96-1" not in text
-    assert "libnet-ssleay-perl=1.96-2" not in text
+    assert '= "1.96-2+b1"' in text
+    assert "perl -MNet::SSLeay -e 1" in text
+    assert "snapshot.debian.org/file/02a5fe4cfa437be95b886c42ba1043fdc480978a" not in text
+    assert "libnet-ssleay-perl_1.96-2_amd64.deb" not in text
+    assert "sha256:72981b62a6d2b999a35d0f2836fde79689e9020f9fe1fd57139c52259d4c405d" not in text
+    assert "/tmp/libnet-ssleay-perl.deb" not in text
 
 
 
