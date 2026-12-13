@@ -3,15 +3,15 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from compliance.models import ComplianceAssessment, ComplianceControl, ComplianceFramework
-from evidence.models import ValidationRun
+from django_project.compliance.models import ComplianceAssessment, ComplianceControl, ComplianceFramework
+from django_project.evidence.models import ValidationRun
 from fastapi_app.core.dependencies import get_current_user
 from fastapi_app.main import app
-from projects.models import Project
-from scans.models import Scan
-from assets.models import Asset
-from vulnerabilities.models import Vulnerability
-from users.models import User
+from django_project.projects.models import Project
+from django_project.scans.models import Scan
+from django_project.assets.models import Asset
+from django_project.vulnerabilities.models import Vulnerability
+from django_project.users.models import User
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
