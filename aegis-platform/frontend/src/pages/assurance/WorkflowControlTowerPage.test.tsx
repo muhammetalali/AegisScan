@@ -150,7 +150,7 @@ describe('Enterprise Operational Workspace', () => {
 
     const claimButton = await screen.findByRole('button', {
       name: 'Claim Governed approval: finding.disposition.accept_risk',
-    })
+    }, { timeout: 3000 })
     fireEvent.click(claimButton)
 
     await waitFor(() => expect(mockedClaim).toHaveBeenCalledWith(

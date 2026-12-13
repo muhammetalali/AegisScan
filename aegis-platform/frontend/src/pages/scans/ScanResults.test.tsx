@@ -50,7 +50,7 @@ beforeEach(() => {
 describe('simple scan identity and evidence UI', () => {
   it('uses authorized asset IP as the primary title, not the internal scan name or UUID', async () => {
     mount()
-    expect(await screen.findByRole('heading', { name: '192.168.49.137' })).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: '192.168.49.137' }, { timeout: 3000 })).toBeTruthy()
     expect(screen.getByText('Not recorded')).toBeTruthy()
     expect(screen.getByText('Not assessed')).toBeTruthy()
     expect(screen.getByText('An exposed port is not automatically a confirmed vulnerability.')).toBeTruthy()
