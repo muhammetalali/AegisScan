@@ -309,7 +309,13 @@ jobs:
           AEGIS_BACKUP_DIR: /tmp/aegis-backups
           AEGIS_BACKUP_RETENTION_DAYS: '30'
         run: |
-          backup="$(sh aegis-platform/scripts/backup_postgres.sh)"
+          docker run --rm --entrypoint pg_dump postgres:16-alpine --version
+          docker run --rm --entrypoint pg_restore postgres:16-alpine --version
+          backup="$(docker run --rm --network host \
+            -v "$PWD:/work:ro" -v /tmp/aegis-backups:/tmp/aegis-backups \
+            -e PGHOST -e PGPORT -e PGUSER -e PGPASSWORD -e PGDATABASE \
+            -e AEGIS_BACKUP_DIR -e AEGIS_BACKUP_RETENTION_DAYS \
+            postgres:16-alpine sh /work/aegis-platform/scripts/backup_postgres.sh)"
           test -s "$backup"
           test -s "${backup}.sha256"
           printf 'AEGIS_BACKUP=%s\n' "$backup" >> "$GITHUB_ENV"
@@ -323,4 +329,10 @@ jobs:
           AEGIS_RESTORE_REQUIRED_TABLES: django_migrations,users_user
           AEGIS_RESTORE_ASSERTION_SQL: "SELECT email FROM users_user WHERE id = '00000000-0000-0000-0000-000000000001'"
           AEGIS_RESTORE_ASSERTION_EXPECTED: restore-proof@aegisscan.local
-        run: sh aegis-platform/scripts/verify_postgres_restore.sh "$AEGIS_BACKUP"
+        run: |
+          docker run --rm --network host \
+            -v "$PWD:/work:ro" -v /tmp/aegis-backups:/tmp/aegis-backups \
+            -e PGHOST -e PGPORT -e PGUSER -e PGPASSWORD -e PGDATABASE \
+            -e AEGIS_RESTORE_REQUIRED_TABLES -e AEGIS_RESTORE_ASSERTION_SQL \
+            -e AEGIS_RESTORE_ASSERTION_EXPECTED \
+            postgres:16-alpine sh /work/aegis-platform/scripts/verify_postgres_restore.sh "$AEGIS_BACKUP"
