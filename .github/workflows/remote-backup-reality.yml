@@ -395,7 +395,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sh aegis-platform/scripts/verify_postgres_restore.sh \
+          docker run --rm --network host \
+            -v "$PWD:/work:ro" \
+            -v /tmp/aegis-remote-recovery:/tmp/aegis-remote-recovery:ro \
+            -e PGHOST -e PGPORT -e PGUSER -e PGPASSWORD -e PGDATABASE \
+            -e AEGIS_RESTORE_REQUIRED_TABLES -e AEGIS_RESTORE_ASSERTION_SQL \
+            -e AEGIS_RESTORE_ASSERTION_EXPECTED \
+            postgres:16-alpine sh /work/aegis-platform/scripts/verify_postgres_restore.sh \
             /tmp/aegis-remote-recovery/recovered.dump \
             | tee /tmp/aegis-backup-proof/postgres-restore.txt
           grep -q 'RESTORE_VERIFICATION=PASS' /tmp/aegis-backup-proof/postgres-restore.txt
