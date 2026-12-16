@@ -14,7 +14,7 @@ from django_project.audit.models import AuditLog
 from django_project.evidence.models import Evidence, FindingConfirmation, ValidationRun
 from django_project.projects.models import Project
 from django_project.scans.models import Scan
-from django_project.users.models import User
+from django_project.users.models import User, UserRole
 from django_project.vulnerabilities.models import Vulnerability, VulnerabilityStatusHistory
 from enterprise.governed_responsibility_models import GovernedResponsibilityAssignment
 from enterprise.models import Organization, OrganizationMembership, TenantProject
@@ -443,7 +443,9 @@ def test_validation_cannot_be_reused_with_different_confirmation_semantics(confi
 
 @pytest.mark.parametrize('status', ['confirmed', 'false_positive', 'fixed'])
 def test_direct_patch_cannot_bypass_governed_finding_statuses(confirmation_fixture, status):
-    client, _user, _project, _asset, _authorization, _scan, finding = confirmation_fixture
+    client, user, _project, _asset, _authorization, _scan, finding = confirmation_fixture
+    user.role = UserRole.SECURITY_MANAGER
+    user.save(update_fields=['role'])
 
     response = client.patch(f'/api/v1/vulnerabilities/{finding.id}', json={'status': status})
 
@@ -454,7 +456,9 @@ def test_direct_patch_cannot_bypass_governed_finding_statuses(confirmation_fixtu
 
 @pytest.mark.parametrize('status', ['confirmed', 'false_positive', 'fixed'])
 def test_bulk_update_cannot_bypass_governed_finding_statuses(confirmation_fixture, status):
-    client, _user, _project, _asset, _authorization, _scan, finding = confirmation_fixture
+    client, user, _project, _asset, _authorization, _scan, finding = confirmation_fixture
+    user.role = UserRole.SECURITY_MANAGER
+    user.save(update_fields=['role'])
 
     response = client.post(
         '/api/v1/vulnerabilities/bulk-update',
