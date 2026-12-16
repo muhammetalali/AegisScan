@@ -10,8 +10,6 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-os.umask(0o077)
-
 SCRIPT_DIR = Path(__file__).resolve().parent
 LOCAL_BACKUP = SCRIPT_DIR / "backup_postgres.sh"
 REMOTE_BACKUP = SCRIPT_DIR / "remote_backup.py"
@@ -194,6 +192,9 @@ def schedule() -> int:
 
 
 def main() -> int:
+    # Preserve private file creation for the real service without mutating the
+    # global process state when this module is imported by tests or other code.
+    os.umask(0o077)
     command = sys.argv[1] if len(sys.argv) > 1 else "schedule"
     if command == "once":
         run_once()
