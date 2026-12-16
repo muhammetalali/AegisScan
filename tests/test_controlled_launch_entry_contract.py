@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[1]
 FRONTEND = ROOT / "aegis-platform" / "frontend" / "src"
 
@@ -80,3 +82,15 @@ def test_black_box_proves_governed_file_assessment_and_deactivation_guard() -> N
     assert "'Deactivate file assessment asset',{200}" in e2e
     assert "'Reject inactive file assessment execution',{404}" in e2e
     assert "f'{marker}_DEACTIVATION_GUARD=PASS'" in e2e
+
+
+def test_scanner_ci_semgrep_workspace_is_explicit_and_read_only() -> None:
+    compose_path = ROOT / "aegis-platform" / "docker-compose.ci.yml"
+    compose = yaml.safe_load(compose_path.read_text(encoding="utf-8"))
+    worker = compose["services"]["scanner_worker"]
+
+    assert worker["environment"]["AEGIS_SEMGREP_UPLOAD_ROOT"] == "/app/e2e"
+    assert "./e2e:/app/e2e:ro" in worker["volumes"]
+
+    e2e = (ROOT / "aegis-platform" / "e2e" / "scanner_engines_e2e.py").read_text(encoding="utf-8")
+    assert "{'path':'/app/e2e'}" in e2e
