@@ -207,6 +207,8 @@ def test_governed_detection_publication_is_durable_before_transport(detection_fi
 def test_delivery_runs_real_http_after_governance_and_replays_without_resend(detection_fixture, monkeypatch):
     _client, owner, project, finding, evidence, organization, membership = detection_fixture
     _ownerize(membership)
+    monkeypatch.setattr('enterprise.integrations.settings.INTEGRATION_URL_ALLOW_HTTP', True)
+    monkeypatch.setattr('enterprise.integrations.settings.INTEGRATION_URL_ALLOW_PRIVATE', True)
     revision = _validated_revision(owner, project, finding, evidence)
     _CaptureHandler.requests = []
     server = ThreadingHTTPServer(('127.0.0.1', 0), _CaptureHandler)
