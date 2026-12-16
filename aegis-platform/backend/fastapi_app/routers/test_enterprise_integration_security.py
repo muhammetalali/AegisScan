@@ -10,6 +10,7 @@ Covers:
 from __future__ import annotations
 
 import socket
+from unittest.mock import patch
 
 import pytest
 from asgiref.sync import async_to_sync
@@ -325,6 +326,32 @@ def test_send_integration_blocks_loopback_url():
     from enterprise.integrations import send_integration
     with pytest.raises(ValueError, match='blocked'):
         send_integration(integration, {'type': 'test'})
+
+
+@override_settings(
+    INTEGRATION_SECRET_ALLOWLIST='',
+    INTEGRATION_URL_ALLOW_HTTP=True,
+    INTEGRATION_URL_ALLOW_PRIVATE=True,
+)
+def test_send_integration_allows_explicit_loopback_test_endpoint():
+    user, _, organization = _tenant()
+    integration = ExternalIntegration.objects.create(
+        organization=organization,
+        kind=ExternalIntegration.Kind.SLACK,
+        name='Explicit loopback test endpoint',
+        base_url='http://127.0.0.1:8080/webhook',
+        created_by=user,
+    )
+    from enterprise.integrations import send_integration
+
+    with patch('enterprise.integrations.requests.post') as post:
+        post.return_value.status_code = 200
+        post.return_value.raise_for_status.return_value = None
+        result = send_integration(integration, {'type': 'test'})
+
+    assert result == {'status': 'sent', 'http_status': 200}
+    assert post.call_args.kwargs['allow_redirects'] is False
+    assert post.call_args.kwargs['timeout'] == 20
 
 
 @override_settings(INTEGRATION_SECRET_ALLOWLIST='')
