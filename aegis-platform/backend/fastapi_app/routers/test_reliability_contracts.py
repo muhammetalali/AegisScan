@@ -162,7 +162,7 @@ def test_attack_path_persistence_is_idempotent():
 
 
 def test_relationship_creation_is_concurrency_safe():
-    user = User.objects.create_user(email='concurrency@example.invalid', password='Strong-Test-Password-123!', role=UserRole.SECURITY_ANALYST)
+    user = User.objects.create_user(email='concurrency@example.invalid', password='Strong-Test-Password-123!', role=UserRole.SECURITY_MANAGER)
     project = Project.objects.create(name='Concurrency', slug='concurrency', owner=user)
     source = Asset.objects.create(project=project, name='Source', slug='source', type=Asset.Type.WEBSITE, configuration={'internet_exposed': True})
     target = Asset.objects.create(project=project, name='Target', slug='target', type=Asset.Type.API_ENDPOINT)
