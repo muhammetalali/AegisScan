@@ -2,6 +2,7 @@ import json
 from types import SimpleNamespace
 
 import pytest
+from django.test import override_settings
 
 from django_project.projects.models import Project
 from django_project.users.models import User
@@ -138,6 +139,7 @@ def test_repository_sync_is_durable_and_tenant_bound(monkeypatch):
 
 
 @pytest.mark.django_db
+@override_settings(INTEGRATION_SECRET_ALLOWLIST='FABRIC_TOKEN')
 def test_sentinel_qradar_and_soar_delivery_contracts(monkeypatch):
     user,_,organization=_tenant()
     monkeypatch.setenv('FABRIC_TOKEN','token-value')
@@ -149,6 +151,11 @@ def test_sentinel_qradar_and_soar_delivery_contracts(monkeypatch):
         calls.append((url,kwargs))
         return Response()
     monkeypatch.setattr('enterprise.integrations.requests.post',fake_post)
+    # Avoid real DNS resolution for test hostnames
+    monkeypatch.setattr(
+        'enterprise.integrations.socket.getaddrinfo',
+        lambda host, port, *a, **kw: [(2, 1, 6, '', ('8.8.8.8', port))],
+    )
 
     sentinel=ExternalIntegration.objects.create(
         organization=organization,kind=ExternalIntegration.Kind.SENTINEL,name='Sentinel',
