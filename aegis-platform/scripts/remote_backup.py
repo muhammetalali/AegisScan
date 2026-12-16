@@ -29,8 +29,6 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-os.umask(0o077)
-
 SCHEMA = "aegisscan.remote-backup.v1"
 MAGIC = b"AEGISBK1"
 HEADER_LIMIT = 16 * 1024
@@ -909,6 +907,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # CLI execution needs private output modes, but importing this module for
+    # tests or reuse must not change the host process's global umask.
+    os.umask(0o077)
     args = build_parser().parse_args(argv)
     try:
         result = (
