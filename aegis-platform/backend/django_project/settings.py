@@ -18,12 +18,18 @@ env = environ.Env(
     EMAIL_HOST_PASSWORD=(str, ''), EMAIL_USE_TLS=(bool, True), EMAIL_TIMEOUT=(int, 30), DEFAULT_FROM_EMAIL=(str, 'AegisScan <noreply@aegisscan.local>'),
     FRONTEND_URL=(str, 'http://localhost:5173'), SENTRY_DSN=(str, ''), LOG_LEVEL=(str, 'INFO'), REPORT_RETENTION_DAYS=(int, 7),
     AUTH_BRUTE_FORCE_THRESHOLD=(int, 5), AUTH_BRUTE_FORCE_WINDOW_SECONDS=(int, 600),
+    INTEGRATION_SECRET_ALLOWLIST=(str, ''),
+    INTEGRATION_URL_ALLOW_HTTP=(bool, False),
+    INTEGRATION_URL_ALLOW_PRIVATE=(bool, False),
 )
 environ.Env.read_env(BASE_DIR / '.env')
 SECRET_KEY = env('SECRET_KEY'); DEBUG = env('DEBUG'); ALLOWED_HOSTS = env('ALLOWED_HOSTS'); JWT_SECRET_KEY = env('JWT_SECRET_KEY'); REDIS_URL = env('REDIS_URL')
 # One immutable company account controls employee provisioning; no email service or MFA is required.
 AEGIS_PRIMARY_OWNER_EMAIL = 'muhammetalali199@gmail.com'
 AUTH_BRUTE_FORCE_THRESHOLD = env('AUTH_BRUTE_FORCE_THRESHOLD'); AUTH_BRUTE_FORCE_WINDOW_SECONDS = env('AUTH_BRUTE_FORCE_WINDOW_SECONDS')
+INTEGRATION_SECRET_ALLOWLIST = env('INTEGRATION_SECRET_ALLOWLIST')
+INTEGRATION_URL_ALLOW_HTTP = env('INTEGRATION_URL_ALLOW_HTTP')
+INTEGRATION_URL_ALLOW_PRIVATE = env('INTEGRATION_URL_ALLOW_PRIVATE')
 if not 3 <= AUTH_BRUTE_FORCE_THRESHOLD <= 100: raise ImproperlyConfigured('AUTH_BRUTE_FORCE_THRESHOLD must be between 3 and 100.')
 if not 60 <= AUTH_BRUTE_FORCE_WINDOW_SECONDS <= 86400: raise ImproperlyConfigured('AUTH_BRUTE_FORCE_WINDOW_SECONDS must be between 60 and 86400.')
 if not DEBUG:
