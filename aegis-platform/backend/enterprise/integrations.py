@@ -116,10 +116,12 @@ def _validate_integration_url(url: str) -> None:
         raise ValueError('URL must not contain query strings or fragments')
 
     hostname = parsed.hostname.lower()
+    allow_private = getattr(settings, 'INTEGRATION_URL_ALLOW_PRIVATE', False)
 
-    # Block literal loopback / shorthand names
+    # Block literal loopback / shorthand names unless private transport was
+    # explicitly enabled for a controlled integration or test environment.
     _BLOCKED_LITERALS = {'localhost', '127.0.0.1', '::1', '0.0.0.0', '[::1]'}
-    if hostname in _BLOCKED_LITERALS:
+    if not allow_private and hostname in _BLOCKED_LITERALS:
         raise ValueError(f'Hostname is blocked: {hostname}')
 
     # IP-based checks (direct IP literals)
@@ -134,10 +136,11 @@ def _validate_integration_url(url: str) -> None:
         # Otherwise hostname is not an IP — continue to DNS and name checks.
         pass
 
-    # Block internal-looking hostnames (best-effort before DNS)
-    if hostname.endswith('.internal') or hostname.endswith('.local'):
+    # Block internal-looking hostnames (best-effort before DNS) under the
+    # same explicit private-transport policy used for direct IP literals.
+    if not allow_private and (hostname.endswith('.internal') or hostname.endswith('.local')):
         raise ValueError(f'Hostname is blocked: {hostname}')
-    if hostname in {'metadata.google.internal', 'metadata', 'metadata.google.internal.'}:
+    if not allow_private and hostname in {'metadata.google.internal', 'metadata', 'metadata.google.internal.'}:
         raise ValueError(f'Hostname is blocked: {hostname}')
 
     # Resolve hostname and validate every returned IP address.
