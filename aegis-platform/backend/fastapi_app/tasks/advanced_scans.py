@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import subprocess
@@ -7,6 +8,7 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from celery import shared_task
 from django.db import transaction
@@ -91,16 +93,80 @@ def _semgrep_findings(raw: str) -> list[dict[str, Any]]:
 
 
 def _git_checkout(asset_config:dict[str,Any]):
+    """Clone an explicitly authorized, unauthenticated HTTPS repository.
+
+    Authenticated repository configuration is intentionally unsupported in this
+    legacy checkout path: arbitrary environment lookups and credentials in URLs
+    would expose process arguments and persisted task errors to secret leakage.
+    Destination, DNS and egress authorization are enforced by the bound scan
+    authorization guard before this function is called.
+    """
+    if str(asset_config.get('token_env') or '').strip():
+        raise ValueError(
+            'Semgrep repository token_env authentication is not supported; '
+            'use an unauthenticated HTTPS repository or an approved local source'
+        )
     repo_url=str(asset_config.get('repo_url') or '').strip()
-    if not repo_url.startswith(('https://','ssh://','git@')): raise ValueError('Semgrep repository asset requires a git repository URL')
-    holder=tempfile.TemporaryDirectory(prefix='aegis-semgrep-'); destination=Path(holder.name)/'repo'; branch=str(asset_config.get('branch') or '').strip(); token_env=str(asset_config.get('token_env') or '').strip(); env=os.environ.copy()
-    if token_env and env.get(token_env):
-        token=env[token_env]
-        if repo_url.startswith('https://') and '@' not in repo_url.split('://',1)[1].split('/',1)[0]: repo_url='https://oauth2:%s@%s' % (token,repo_url.split('://',1)[1])
-    command=['git','clone','--depth','1']
+    try:
+        parsed=urlsplit(repo_url)
+        port=parsed.port
+    except ValueError as exc:
+        raise ValueError('Semgrep repository URL is invalid') from exc
+    try:
+        address=ipaddress.ip_address(parsed.hostname or '')
+    except ValueError:
+        address=None
+    ipv4_mapped=getattr(address,'ipv4_mapped',None) if address is not None else None
+    if ipv4_mapped is not None:
+        address=ipv4_mapped
+    loopback_alias=(parsed.hostname or '').rstrip('.').lower() in {'localhost','localhost.localdomain'}
+    if (
+        parsed.scheme.lower()!='https'
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.query
+        or parsed.fragment
+        or any(ord(character)<32 or ord(character)==127 for character in repo_url)
+        or (port is not None and not 1<=port<=65535)
+        or loopback_alias
+        or (address is not None and (address.is_loopback or address.is_unspecified))
+    ):
+        raise ValueError(
+            'Semgrep repository assets require an HTTPS URL without userinfo, query, or fragment; '
+            'loopback and unspecified destinations are forbidden'
+        )
+
+    holder=tempfile.TemporaryDirectory(prefix='aegis-semgrep-')
+    destination=Path(holder.name)/'repo'
+    branch=str(asset_config.get('branch') or '').strip()
+    # Do not inherit proxy, askpass, SSH, or injected Git configuration from the
+    # worker environment. The fixed command-line helpers also disable ambient
+    # credential helpers and redirects to a different, unauthorized destination.
+    env={
+        'PATH':'/usr/local/bin:/usr/bin:/bin',
+        'HOME':holder.name,
+        'TMPDIR':holder.name,
+        'LC_ALL':'C',
+        'GIT_ASKPASS':'/bin/false',
+        'SSH_ASKPASS':'/bin/false',
+        'GIT_TERMINAL_PROMPT':'0',
+        'GIT_CONFIG_NOSYSTEM':'1',
+        'GIT_CONFIG_GLOBAL':os.devnull,
+        'GIT_ALLOW_PROTOCOL':'https',
+    }
+    command=[
+        'git','-c','credential.helper=','-c','http.followRedirects=false',
+        'clone','--depth','1',
+    ]
     if branch: command+=['--branch',branch]
-    command += [repo_url,str(destination)]; result=subprocess.run(command,capture_output=True,text=True,timeout=300,check=False,env=env)
-    if result.returncode!=0: holder.cleanup(); raise RuntimeError(result.stderr.strip() or 'git clone failed')
+    command += ['--',repo_url,str(destination)]
+    result=subprocess.run(command,capture_output=True,text=True,timeout=300,check=False,env=env)
+    if result.returncode!=0:
+        holder.cleanup()
+        # Git diagnostics can echo remote-controlled text; never persist them as
+        # task errors where credentials or sensitive repository data could leak.
+        raise RuntimeError('git clone failed')
     return str(destination),holder
 
 
