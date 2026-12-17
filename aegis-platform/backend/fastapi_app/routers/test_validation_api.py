@@ -268,6 +268,48 @@ def test_validation_evidence_api_returns_canonical_validation_run_lineage(api_fi
     assert payload[0]["metadata"]["validation_run_id"] == str(validation.id)
 
 
+def test_validation_results_workspace_uses_only_persisted_finding_and_evidence(api_fixture):
+    client, user, finding = api_fixture
+    finding.remediation = "Close the unused service or restrict it to the approved network."
+    finding.raw_data = {**finding.raw_data, "impact": "An unnecessary service increases the exposed attack surface."}
+    finding.save(update_fields=["remediation", "raw_data"])
+    validation = _completed_validation(user, finding, finding_present=True)
+
+    response = client.get(f"/api/v1/validations/{validation.id}/results")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["overview"] == {
+        "risk_score": finding.risk_score,
+        "findings_count": 1,
+        "assets_count": 1,
+        "evidence_count": 1,
+        "severity_counts": {"info": 1},
+        "engines_executed": 1,
+        "validation_summary": "completed; progress 100%; phase completed",
+    }
+    assert payload["findings"][0]["id"] == str(finding.id)
+    assert payload["findings"][0]["confidence"] == "high"
+    assert payload["findings"][0]["evidence_ids"] == [validation.result["evidence_id"]]
+    assert payload["controls"][0]["remediation"] == finding.remediation
+    assert payload["result"]["finding_present"] is True
+
+
+def test_validation_findings_supports_real_filters_and_unknown_validation(api_fixture):
+    client, user, finding = api_fixture
+    validation = _completed_validation(user, finding, finding_present=True)
+
+    match = client.get(f"/api/v1/validations/{validation.id}/findings?severity=info&q=nginx")
+    miss = client.get(f"/api/v1/validations/{validation.id}/findings?severity=critical")
+    unknown = client.get("/api/v1/validations/00000000-0000-0000-0000-000000000000/results")
+
+    assert match.status_code == 200
+    assert [item["id"] for item in match.json()["items"]] == [str(finding.id)]
+    assert miss.status_code == 200
+    assert miss.json() == {"items": []}
+    assert unknown.status_code == 404
+
+
 def test_verify_api_returns_409_when_latest_validation_still_detects_finding(api_fixture):
     client, user, finding = api_fixture
     validation = _completed_validation(user, finding, finding_present=True)
@@ -319,3 +361,154 @@ def test_verify_api_requires_finding_linked_completed_authorized_validation(api_
 
     assert response.status_code == 409
     assert response.json()["detail"] == "Fix verification requires the latest validation to be completed and authorized."
+
+
+def test_validation_workspace_hides_current_finding_after_explicit_negative_result(api_fixture):
+    client, user, finding = api_fixture
+    finding.remediation = "This remediation must not be presented as still applicable."
+    finding.save(update_fields=["remediation"])
+    validation = _completed_validation(user, finding, finding_present=False)
+
+    response = client.get(f"/api/v1/validations/{validation.id}/results")
+    filtered = client.get(f"/api/v1/validations/{validation.id}/findings")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["overview"] == {
+        "risk_score": 0,
+        "findings_count": 0,
+        "assets_count": 0,
+        "evidence_count": 1,
+        "severity_counts": {},
+        "engines_executed": 1,
+        "validation_summary": "completed; progress 100%; phase completed",
+    }
+    assert payload["findings"] == []
+    assert payload["assets"] == []
+    assert payload["controls"] == []
+    assert payload["result"]["finding_present"] is False
+    assert filtered.status_code == 200
+    assert filtered.json() == {"items": []}
+    evidence = client.get(f"/api/v1/validations/{validation.id}/evidence")
+    assert evidence.status_code == 200
+    assert len(evidence.json()) == payload["overview"]["evidence_count"] == 1
+
+
+def test_validation_workspace_legacy_missing_finding_marker_preserves_result(api_fixture):
+    client, user, finding = api_fixture
+    validation = _completed_validation(user, finding, finding_present=True)
+    result = dict(validation.result)
+    result.pop("finding_present")
+    validation.result = result
+    validation.save(update_fields=["result"])
+
+    response = client.get(f"/api/v1/validations/{validation.id}/results")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["overview"]["findings_count"] == 1
+    assert payload["overview"]["assets_count"] == 1
+    assert payload["overview"]["evidence_count"] == 1
+    assert payload["findings"][0]["id"] == str(finding.id)
+    assert "finding_present" not in payload["result"]
+
+
+def test_validation_detail_access_tracks_project_membership_not_run_ownership(api_fixture, settings):
+    client, project_owner, finding = api_fixture
+    validation = _completed_validation(project_owner, finding, finding_present=True)
+    detail_paths = [
+        f"/api/v1/validations/{validation.id}",
+        f"/api/v1/validations/{validation.id}/result",
+        f"/api/v1/validations/{validation.id}/results",
+        f"/api/v1/validations/{validation.id}/findings",
+        f"/api/v1/validations/{validation.id}/evidence",
+        f"/api/v1/validations/{validation.id}/progress",
+        f"/api/v1/assurance/graph/validations/{validation.id}",
+    ]
+
+    member = User.objects.create_user(
+        email="validation-removed-member@example.invalid",
+        password="Strong-Test-Password-123!",
+        role=UserRole.VIEWER,
+    )
+    validation.user = member
+    validation.save(update_fields=["user"])
+    finding.project.members.add(member)
+
+    def request_as(actor, path):
+        app.dependency_overrides[core_dependencies.get_current_user] = lambda: {
+            "user_id": str(actor.id), "is_staff": actor.is_staff,
+        }
+        return client.get(path)
+
+    # The historical run owner is also a current project member: all detailed
+    # finding/asset/evidence representations remain available.
+    for path in detail_paths:
+        response = request_as(member, path)
+        assert response.status_code == 200, (path, response.text)
+
+    other_member = User.objects.create_user(
+        email="validation-other-member@example.invalid",
+        password="Strong-Test-Password-123!",
+        role=UserRole.VIEWER,
+    )
+    finding.project.members.add(other_member)
+    for path in detail_paths:
+        response = request_as(other_member, path)
+        assert response.status_code == 404, (path, response.text)
+    other_member_list = request_as(other_member, "/api/v1/validations")
+    assert str(validation.id) not in {item["id"] for item in other_member_list.json()}
+
+    # Removing membership revokes access even though ValidationRun.user_id is
+    # unchanged. Avoid an existence disclosure on every detailed read.
+    finding.project.members.remove(member)
+    for path in detail_paths:
+        response = request_as(member, path)
+        assert response.status_code == 404, (path, response.text)
+    listed = request_as(member, "/api/v1/validations")
+    assert listed.status_code == 200
+    assert str(validation.id) not in {item["id"] for item in listed.json()}
+
+    primary_owner = User.objects.create_superuser(
+        email=settings.AEGIS_PRIMARY_OWNER_EMAIL,
+        password="Primary-Owner-Test-Password-123!",
+    )
+    for path in detail_paths:
+        response = request_as(primary_owner, path)
+        assert response.status_code == 200, (path, response.text)
+
+    # Project ownership alone does not transfer another employee's run. The
+    # documented primary company owner above is the sole cross-owner exception.
+    for path in detail_paths:
+        response = request_as(project_owner, path)
+        assert response.status_code == 404, (path, response.text)
+
+
+@pytest.mark.parametrize("status", [ValidationRun.Status.QUEUED, ValidationRun.Status.FAILED])
+def test_validation_workspace_non_completed_run_has_evidence_but_no_finding_outcome(api_fixture, status):
+    client, user, finding = api_fixture
+    validation = _completed_validation(user, finding, finding_present=True)
+    result = dict(validation.result)
+    result.pop("finding_present")
+    validation.result = result
+    validation.status = status
+    validation.current_phase = status
+    validation.progress = 0 if status == ValidationRun.Status.QUEUED else 100
+    validation.save(update_fields=["result", "status", "current_phase", "progress"])
+
+    response = client.get(f"/api/v1/validations/{validation.id}/results")
+    filtered = client.get(f"/api/v1/validations/{validation.id}/findings")
+    evidence = client.get(f"/api/v1/validations/{validation.id}/evidence")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["overview"]["risk_score"] == 0
+    assert payload["overview"]["findings_count"] == 0
+    assert payload["overview"]["assets_count"] == 0
+    assert payload["overview"]["evidence_count"] == 1
+    assert payload["overview"]["severity_counts"] == {}
+    assert payload["findings"] == []
+    assert payload["assets"] == []
+    assert payload["controls"] == []
+    assert filtered.json() == {"items": []}
+    assert len(evidence.json()) == 1
