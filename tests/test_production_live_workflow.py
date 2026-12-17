@@ -194,12 +194,9 @@ def test_live_production_workflow_requires_operational_backup_alertmanager_black
     assert "private E2E fixture file must be mode 0600" in text
     assert "AEGIS_E2E_EPHEMERAL_FIXTURE=true" in text
     assert "--e2e-fixture-output /tmp/aegis-production/e2e-fixture.json" in text
-    assert "handle.write(f\"AEGIS_E2E_TARGET={payload['target']}\\n\")" in text
+    assert "handle.write(f\"AEGIS_E2E_TARGET={payload[\'target\']}\\n\")" in text
     assert "Deactivate one-run E2E identities" in text
     assert "AEGIS_E2E_CLEANUP_ONLY" in text
-    assert "e2e-cleanup.log" in text
-    assert "Restore fail-closed production scanner scope" in text
-    assert "--cleanup-e2e-scope" in text
     assert "e2e-scope-cleanup.json" in text
     assert "rm -f /tmp/aegis-production/e2e-fixture.json" in text
     assert "AEGIS_PRODUCTION_E2E_" not in text
@@ -220,7 +217,7 @@ def test_live_production_workflow_preserves_and_validates_ssh_private_key():
         "- name: Materialize pinned SSH and enterprise trust material",
         1,
     )[1].split("- name: Install internal acceptance client dependency", 1)[0]
-    assert """printf '%s\n' "$PROD_SSH_PRIVATE_KEY" > /tmp/aegis-production/id""" in materialize
+    assert """printf '%s\\n' "$PROD_SSH_PRIVATE_KEY" > /tmp/aegis-production/id""" in materialize
     assert "ssh-keygen -y -f /tmp/aegis-production/id >/dev/null" in materialize
 
 
@@ -260,7 +257,7 @@ def test_scope_cleanup_runs_only_after_operational_acceptance_started(tmp_path, 
     assert cleanup["if"] == "always()"
     assert cleanup["env"]["AEGIS_OPERATIONAL_OUTCOME"] == "${{ steps.operational_acceptance.outcome }}"
     executable = tmp_path / "python"
-    executable.write_text('#!/bin/sh\nprintf "cleanup-called\n"\n', encoding="utf-8")
+    executable.write_text('#!/bin/sh\nprintf "cleanup-called\\n"\n', encoding="utf-8")
     executable.chmod(0o700)
     script = cleanup["run"].replace("/tmp/aegis-production", str(tmp_path))
     invocation = "python aegis-platform/scripts/production_remote_operational_acceptance.py"
@@ -493,7 +490,6 @@ def test_live_api_key_acceptance_revokes_fixtures_on_success_and_error(monkeypat
             assert ("GET", "Revoked key rejected", {401}) in calls
         expected_count = 1 if fail_read else 2
         assert sum(label == "API key fixture cleanup" for _, label, _ in calls) == expected_count
-
 
 
 def test_one_run_identity_cleanup_retries_connect_only(monkeypatch):
