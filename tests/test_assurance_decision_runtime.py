@@ -17,7 +17,8 @@ def test_assurance_decision_routes_use_persisted_validation_loader() -> None:
     assert "from .validations import _store" not in assurance_graph
     assert "from .assurance_graph import _load_validations" in decision_actions
     assert "from .assurance_graph import _load_validations" in security_decision
-    assert "ValidationRun.objects.filter" in assurance_graph
+    assert "from .validations import _visible_validation_runs" in assurance_graph
+    assert assurance_graph.count("_visible_validation_runs(user_id)") == 2
 
 
 def test_fastapi_audit_writer_is_used_without_silent_failure() -> None:
