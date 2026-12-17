@@ -63,6 +63,9 @@ services:
     env_file: ./backend/.env
     environment:
       AUTHORIZED_SCAN_TARGETS: ${AUTHORIZED_SCAN_TARGETS:-aegis-scan-target}
+      # The built-in development lab explicitly permits its single-label Docker hostname.
+      # The production overlay overrides this to 0 and keeps governed DNS/CIDR scope.
+      ALLOW_SINGLE_LABEL_SCAN_TARGETS: ${ALLOW_SINGLE_LABEL_SCAN_TARGETS:-1}
       AEGIS_LAB_NETWORK_CIDRS: ${AEGIS_LAB_NETWORK_CIDRS:-}
       AEGIS_ASSESSMENT_LAUNCHER_MODE: ${AEGIS_ASSESSMENT_LAUNCHER_MODE:-single-operator-lab}
       AEGIS_SEMGREP_UPLOAD_ROOT: /var/lib/aegis-semgrep/uploads
@@ -116,6 +119,7 @@ services:
     cap_drop: [ALL]
     environment:
       AUTHORIZED_SCAN_TARGETS: ${AUTHORIZED_SCAN_TARGETS:-aegis-scan-target}
+      ALLOW_SINGLE_LABEL_SCAN_TARGETS: ${ALLOW_SINGLE_LABEL_SCAN_TARGETS:-1}
       AEGIS_LAB_NETWORK_CIDRS: ${AEGIS_LAB_NETWORK_CIDRS:-}
       SEMGREP_CONFIG: ${SEMGREP_CONFIG:-p/default}
       DJANGO_SETTINGS_MODULE: django_project.settings
@@ -136,6 +140,7 @@ services:
     env_file: ./backend/.env
     environment:
       AUTHORIZED_SCAN_TARGETS: ${AUTHORIZED_SCAN_TARGETS:-aegis-scan-target}
+      ALLOW_SINGLE_LABEL_SCAN_TARGETS: ${ALLOW_SINGLE_LABEL_SCAN_TARGETS:-1}
       AEGIS_LAB_NETWORK_CIDRS: ${AEGIS_LAB_NETWORK_CIDRS:-}
       SEMGREP_CONFIG: ${SEMGREP_CONFIG:-p/default}
       DJANGO_SETTINGS_MODULE: django_project.settings
@@ -204,6 +209,7 @@ services:
     env_file: ./backend/.env
     environment:
       AUTHORIZED_SCAN_TARGETS: ${AUTHORIZED_SCAN_TARGETS:-aegis-scan-target}
+      ALLOW_SINGLE_LABEL_SCAN_TARGETS: ${ALLOW_SINGLE_LABEL_SCAN_TARGETS:-1}
       AEGIS_LAB_NETWORK_CIDRS: ${AEGIS_LAB_NETWORK_CIDRS:-}
       DJANGO_SETTINGS_MODULE: django_project.settings
       AEGIS_KALI_RECON_AUTH_TOKEN: ""
