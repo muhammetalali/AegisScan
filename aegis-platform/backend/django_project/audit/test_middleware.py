@@ -69,3 +69,38 @@ def test_ignored_health_requests_do_not_create_audit_records():
     middleware.process_response(request, JsonResponse({'ok': True}, status=200))
 
     assert not AuditLog.objects.filter(request_id=request._audit_request_id).exists()
+
+
+@pytest.mark.django_db
+def test_production_mutation_cannot_return_2xx_when_audit_append_fails(settings, monkeypatch):
+    from django_project.audit.middleware import AuditPersistenceError
+
+    settings.DEBUG = False
+    request = RequestFactory().post('/api/v1/projects/', data={})
+    request.user = type('AnonymousUser', (), {'is_authenticated': False})()
+    middleware = EnterpriseAuditMiddleware(lambda _request: JsonResponse({'ok': True}, status=201))
+    middleware.process_request(request)
+    monkeypatch.setattr(
+        'django_project.audit.middleware.append_audit',
+        lambda **_kwargs: (_ for _ in ()).throw(RuntimeError('audit store unavailable')),
+    )
+
+    # Django turns this response-phase exception into a 500; the original 201
+    # is not returned. This does not assert rollback of any prior view effects.
+    with pytest.raises(AuditPersistenceError, match='refusing the mutation response') as exc:
+        middleware.process_response(request, JsonResponse({'ok': True}, status=201))
+    assert isinstance(exc.value.__cause__, RuntimeError)
+
+
+def test_read_request_is_not_failed_by_audit_append_outage(monkeypatch):
+    request = RequestFactory().get('/api/v1/projects/')
+    request.user = type('AnonymousUser', (), {'is_authenticated': False})()
+    middleware = EnterpriseAuditMiddleware(lambda _request: JsonResponse({'ok': True}))
+    middleware.process_request(request)
+    monkeypatch.setattr(
+        'django_project.audit.middleware.append_audit',
+        lambda **_kwargs: (_ for _ in ()).throw(AssertionError('read must not append API audit')),
+    )
+
+    response = middleware.process_response(request, JsonResponse({'ok': True}))
+    assert response.status_code == 200

@@ -74,7 +74,7 @@ npm run preview
 cd C:\Users\muham\Desktop\AegisScan-1\aegis-platform
 
 # إنشاء ملف البيئة
-copy .env.example .env
+copy backend\.env.example backend\.env
 
 # التشغيل
 docker-compose up -d
@@ -134,7 +134,7 @@ Login → Dashboard → Projects → Assets → New Validation → Progress Live
 ## 7. الإنتاج
 
 ```powershell
-docker-compose -f docker-compose.prod.yml up -d --build
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 ```
 
 ---
