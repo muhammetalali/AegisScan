@@ -25,7 +25,7 @@ from fastapi_app.services.autonomous_triage import build_triage
 from fastapi_app.services.graph_intelligence import analyze_graph
 from fastapi_app.services.security_decision import build_decision_pack
 from fastapi_app.services.workflow_sla import evaluate_sla_actions
-from fastapi_app.routers.assurance_graph import _load_validations
+from fastapi_app.routers.assurance_graph import _load_validations, assurance_graph_validation
 from fastapi_app.routers.decision_actions import _resolve_action_scope
 from django_project.projects.models import Project, ProjectMembership
 from django_project.scans.models import Scan
@@ -234,6 +234,20 @@ def test_persisted_validation_to_decision_to_action_lineage(django_user_model) -
     assert action["projectId"] == str(project.id)
     assert action["organizationId"] == str(organization.id)
     assert resolved_risk is None
+
+
+@pytest.mark.django_db(transaction=True)
+def test_single_validation_graph_reads_engine_executions_outside_async_context(django_user_model) -> None:
+    suffix = uuid.uuid4().hex[:10]
+    user = django_user_model.objects.create_user(email=f"graph-{suffix}@example.test")
+    _organization, _project, validation, _decision = _lineage(user, suffix)
+
+    graph = async_to_sync(assurance_graph_validation)(
+        str(validation.id), user={"user_id": str(user.id)},
+    )
+
+    assert any(node["kind"] == "validation" and node["validationId"] == str(validation.id) for node in graph["nodes"])
+    assert not any(node["kind"] == "finding" for node in graph["nodes"])
 
 
 @pytest.mark.django_db(transaction=True)
