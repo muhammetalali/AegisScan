@@ -318,8 +318,9 @@ def test_production_backend_services_receive_required_runtime_environment():
         "CORS_ALLOWED_ORIGINS",
         "CSRF_TRUSTED_ORIGINS",
         "DJANGO_SETTINGS_MODULE",
+        "ALLOW_SINGLE_LABEL_SCAN_TARGETS",
     }
-    interpolated_inputs = required - {"DEBUG", "DJANGO_SETTINGS_MODULE"}
+    interpolated_inputs = required - {"DEBUG", "DJANGO_SETTINGS_MODULE", "ALLOW_SINGLE_LABEL_SCAN_TARGETS"}
     for service_name in (
         "django",
         "fastapi",
@@ -332,6 +333,7 @@ def test_production_backend_services_receive_required_runtime_environment():
         assert service["env_file"] == []
         environment = service["environment"]
         assert required <= set(environment)
+        assert environment["ALLOW_SINGLE_LABEL_SCAN_TARGETS"] == "0"
         for name in interpolated_inputs:
             assert environment[name] == f"${{{name}:-}}"
 
