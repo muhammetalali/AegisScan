@@ -197,6 +197,9 @@ def test_live_production_workflow_requires_operational_backup_alertmanager_black
     assert "handle.write(f\"AEGIS_E2E_TARGET={payload[\'target\']}\\n\")" in text
     assert "Deactivate one-run E2E identities" in text
     assert "AEGIS_E2E_CLEANUP_ONLY" in text
+    assert "e2e-cleanup.log" in text
+    assert "Restore fail-closed production scanner scope" in text
+    assert "--cleanup-e2e-scope" in text
     assert "e2e-scope-cleanup.json" in text
     assert "rm -f /tmp/aegis-production/e2e-fixture.json" in text
     assert "AEGIS_PRODUCTION_E2E_" not in text
