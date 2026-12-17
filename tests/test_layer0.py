@@ -59,7 +59,20 @@ def test_evidence_auto_hash():
         category=EvidenceCategory.INJECTION,
         description="استدعاء خطر مع دمج نصوص", location="a.py:10",
     )
-    assert ev.content_hash and len(ev.content_hash) == 16
+    assert ev.content_hash and len(ev.content_hash) == 64
+
+
+def test_evidence_hash_covers_raw_content():
+    common = dict(
+        scan_id="s1", source_tool="X", evidence_type=EvidenceType.AST,
+        category=EvidenceCategory.INJECTION,
+        description="استدعاء خطر مع دمج نصوص", location="a.py:10",
+    )
+    first = Evidence(**common, raw_data="first controlled evidence")
+    second = Evidence(**common, raw_data="second controlled evidence")
+
+    assert first.content_hash != second.content_hash
+    assert first.content_hash == first.compute_hash()
 
 
 def test_finding_requires_two_evidences():
