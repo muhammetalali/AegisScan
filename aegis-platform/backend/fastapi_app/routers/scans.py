@@ -1,6 +1,7 @@
 from datetime import timezone
 from typing import List, Optional
 import os
+import time
 
 from asgiref.sync import sync_to_async
 from django.db import transaction
@@ -14,7 +15,8 @@ django.setup()
 from django_project.assets.models import Asset, AssetAuthorization
 from django_project.projects.models import Project
 from django_project.scans.models import Scan
-from ..core.dependencies import get_current_user, project_access_q
+from django_project.users.models import Permission
+from ..core.dependencies import get_current_user, project_access_q, require_permission
 from ..services.authorization_guard import asset_target
 from ..services.governed_execution_contract import (
     GovernedExecutionDraft, _fingerprint, _normalized_optional_ref,
@@ -27,6 +29,7 @@ from ..services.scan_orchestrator import (
 )
 
 router = APIRouter()
+require_scan_read = require_permission(Permission.SCAN_READ)
 # A single task registry is shared by the manual scan router and orchestrator.
 # Capability/Beat dispatchers retain their distinct governed execution contracts.
 SUPPORTED_ENGINES = frozenset(_PRIMARY_SCAN_TASKS)
@@ -140,12 +143,11 @@ def _bind_persisted_authorization(
 @router.get('/', response_model=List[ScanResponse])
 async def list_scans(project_id: Optional[str] = None, status: Optional[str] = None,
                      limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0),
-                     user=Depends(get_current_user)):
+                     user=Depends(require_scan_read)):
     return [await _serialize_scan(s) for s in await _list_scans(str(user.get('user_id')), project_id, status, limit, offset)]
 
 
-@sync_to_async
-def _create_scan(scan: ScanCreate, user_id: str, execution_draft: GovernedExecutionDraft | None = None):
+def _create_scan_once(scan: ScanCreate, user_id: str, execution_draft: GovernedExecutionDraft | None = None):
     try:
         request_key = (
             _normalized_optional_ref('idempotency_key', scan.idempotency_key)
@@ -269,6 +271,43 @@ def _create_scan(scan: ScanCreate, user_id: str, execution_draft: GovernedExecut
 
 
 @sync_to_async
+def _create_scan(scan: ScanCreate, user_id: str, execution_draft: GovernedExecutionDraft | None = None):
+    """Create a scan, retrying only SQLite's deferred-transaction lock race.
+
+    PostgreSQL serializes contenders on the locked project row. SQLite ignores
+    SELECT FOR UPDATE and can instead fail a read-to-write transaction upgrade
+    with "database table is locked". The failed atomic block has rolled back;
+    retrying re-reads the idempotency key after the winner commits. A SQLite
+    uniqueness race follows the same re-read/fingerprint-check path. The unique
+    database constraint remains the final arbiter, and persistent locks or
+    unrelated integrity errors still raise instead of being hidden.
+    """
+    from django.db import IntegrityError, OperationalError, connection
+
+    retry_deadline = time.monotonic() + 2.0
+    attempt = 0
+    while True:
+        try:
+            return _create_scan_once(scan, user_id, execution_draft)
+        except (OperationalError, IntegrityError) as exc:
+            error = str(exc).lower()
+            sqlite_lock = isinstance(exc, OperationalError) and 'locked' in error
+            sqlite_idempotency_conflict = (
+                isinstance(exc, IntegrityError)
+                and 'unique constraint failed' in error
+                and 'scans_scan' in error
+                and bool(scan.idempotency_key or (execution_draft and execution_draft.idempotency_key))
+            )
+            if connection.vendor != 'sqlite' or not (sqlite_lock or sqlite_idempotency_conflict):
+                raise
+            remaining = retry_deadline - time.monotonic()
+            if remaining <= 0:
+                raise
+            time.sleep(min(0.005 * (attempt + 1), 0.05, remaining))
+            attempt += 1
+
+
+@sync_to_async
 def _attach_celery_task(scan_id: str, task_id: str):
     scan = Scan.objects.get(pk=scan_id)
     scan.celery_task_id = task_id
@@ -295,7 +334,7 @@ def _get_scan(scan_id: str, user_id: str):
 
 
 @router.get('/{scan_id}', response_model=ScanResponse)
-async def get_scan(scan_id: str, user=Depends(get_current_user)):
+async def get_scan(scan_id: str, user=Depends(require_scan_read)):
     scan = await _get_scan(scan_id, str(user.get('user_id')))
     if not scan:
         raise HTTPException(status_code=404, detail='Scan not found')
@@ -345,7 +384,7 @@ def _logs(scan_id: str, user_id: str, limit: int):
 
 
 @router.get('/{scan_id}/logs')
-async def get_scan_logs(scan_id: str, limit: int = 100, user=Depends(get_current_user)):
+async def get_scan_logs(scan_id: str, limit: int = 100, user=Depends(require_scan_read)):
     result = await _logs(scan_id, str(user.get('user_id')), min(limit, 500))
     if result is None:
         raise HTTPException(status_code=404, detail='Scan not found')
@@ -368,7 +407,7 @@ def _executions(scan_id: str, user_id: str):
 
 
 @router.get('/{scan_id}/engine-executions')
-async def get_engine_executions(scan_id: str, user=Depends(get_current_user)):
+async def get_engine_executions(scan_id: str, user=Depends(require_scan_read)):
     result = await _executions(scan_id, str(user.get('user_id')))
     if result is None:
         raise HTTPException(status_code=404, detail='Scan not found')
