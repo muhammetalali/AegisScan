@@ -46,6 +46,27 @@ def _response(*, reused: bool = False) -> dict:
     }
 
 
+def test_login_refreshes_rotated_csrf_token_for_subsequent_mutations(monkeypatch):
+    client = PlatformClient('https://platform.example')
+    calls = []
+
+    def request(method, path, payload=None):
+        calls.append((method, path, payload))
+        if path == '/api/v1/auth/csrf/':
+            return {'csrfToken': 'post-login-token' if any(call[1] == '/api/v1/auth/login/' for call in calls) else 'pre-login-token'}
+        return {'access': 'issued'}
+
+    monkeypatch.setattr(client, 'request', request)
+    client.login('operator@example.test', 'secret')
+
+    assert client.csrf_token == 'post-login-token'
+    assert calls == [
+        ('GET', '/api/v1/auth/csrf/', None),
+        ('POST', '/api/v1/auth/login/', {'email': 'operator@example.test', 'password': 'secret'}),
+        ('GET', '/api/v1/auth/csrf/', None),
+    ]
+
+
 def test_execute_capability_uses_canonical_governed_endpoint_and_preserves_retry_identity(monkeypatch):
     client = PlatformClient('https://platform.example')
     captured = {}
