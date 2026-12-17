@@ -1,4 +1,4 @@
-import { Link, useLocation, useParams } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import { ChevronRight, Home } from 'lucide-react'
 import { cn } from '@/utils/cn'
 
@@ -42,12 +42,14 @@ export const Breadcrumbs = () => {
       {segs.map((s, i) => {
         const href = '/' + segs.slice(0, i + 1).join('/')
         const isLast = i === segs.length - 1
-        const isId = /^[a-z]+-[a-f0-9-]+$/i.test(s) || /^[0-9]+$/.test(s)
+        const isValidationOrScanId = i === 1 && (segs[0] === 'validations' || segs[0] === 'scan')
+        const isId = isValidationOrScanId || /^[a-z]+-[a-f0-9-]+$/i.test(s) || /^[0-9]+$/.test(s)
+        const hasRoute = href !== '/validations'
         const label = isId ? s.slice(0, 12) : LABELS[s] || s.charAt(0).toUpperCase() + s.slice(1)
         return (
           <span key={href} className="flex items-center gap-1">
             <ChevronRight className="h-3 w-3 text-muted-foreground/60" />
-            {isLast || isId ? (
+            {isLast || isId || !hasRoute ? (
               <span className={cn('truncate max-w-[120px]', isLast ? 'text-foreground font-medium' : 'text-muted-foreground')}>{label}</span>
             ) : (
               <Link to={href} className="text-muted-foreground hover:text-foreground truncate max-w-[120px]">{label}</Link>

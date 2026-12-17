@@ -33,7 +33,7 @@ def test_global_navigation_uses_assessment_entry_while_finding_validation_remain
     assets = read("pages/assets/Assets.tsx")
 
     assert "name: 'New Assessment', href: '/assess'" in navigation
-    assert "label:'New assessment',href:'/assess'" in palette
+    assert "label:'New Assessment',href:'/assess'" in palette
     assert "t('New assessment'), '/assess'" in dashboard
     assert 'to="/assess"' in projects
     assert "/projects/${encodeURIComponent(selected.project_id)}/assess" in assets
@@ -106,3 +106,22 @@ def test_scanner_ci_semgrep_workspace_is_explicit_and_read_only() -> None:
 
     e2e = (ROOT / "aegis-platform" / "e2e" / "scanner_engines_e2e.py").read_text(encoding="utf-8")
     assert "{'path':'/app/e2e'}" in e2e
+
+
+def test_development_compose_enables_only_the_built_in_single_label_lab() -> None:
+    compose_path = ROOT / "aegis-platform" / "docker-compose.yml"
+    compose = yaml.safe_load(compose_path.read_text(encoding="utf-8"))
+
+    for service_name in ("fastapi", "celery_worker", "scanner_worker", "browser_worker"):
+        environment = compose["services"][service_name]["environment"]
+        assert environment["AUTHORIZED_SCAN_TARGETS"] == "${AUTHORIZED_SCAN_TARGETS:-aegis-scan-target}"
+        assert environment["ALLOW_SINGLE_LABEL_SCAN_TARGETS"] == "${ALLOW_SINGLE_LABEL_SCAN_TARGETS:-1}"
+
+
+def test_docker_env_example_uses_container_service_names() -> None:
+    env_example = (ROOT / "aegis-platform" / "backend" / ".env.example").read_text(encoding="utf-8")
+
+    assert "@postgres:5432/" in env_example
+    assert "REDIS_URL=redis://redis:6379/0" in env_example
+    assert "CELERY_BROKER_URL=redis://redis:6379/0" in env_example
+    assert "CELERY_RESULT_BACKEND=redis://redis:6379/0" in env_example

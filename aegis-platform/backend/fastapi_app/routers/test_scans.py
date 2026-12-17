@@ -291,14 +291,40 @@ def test_rejects_invalid_scan_idempotency_key(api_fixture):
     assert Scan.objects.filter(project=project).count() == 0
 
 
-def test_concurrent_same_key_claims_one_scan_atomically(api_fixture):
-    """PostgreSQL row locks serialize two real concurrent requests."""
+def test_concurrent_same_key_claims_one_scan_atomically(api_fixture, monkeypatch):
+    """Competing inserts claim once on PostgreSQL and lock-retrying SQLite."""
     from concurrent.futures import ThreadPoolExecutor
-    from threading import Barrier
-    from django.db import connections
+    from threading import Barrier, Lock
+    from django.db import connection, connections
 
     _, user, project, asset = api_fixture
     barrier = Barrier(2)
+    insert_barrier = Barrier(2)
+    insert_finished_barrier = Barrier(2)
+    original_create = Scan.objects.create
+    create_guard = Lock()
+    create_attempts = 0
+
+    def synchronized_create(**kwargs):
+        # Force both deferred SQLite transactions to read before either tries
+        # its INSERT. This deterministically exercises the table-lock race
+        # instead of relying on thread scheduling to expose it intermittently.
+        nonlocal create_attempts
+        with create_guard:
+            create_attempts += 1
+            attempt = create_attempts
+        sqlite_race = connection.vendor == 'sqlite' and attempt <= 2
+        if sqlite_race:
+            insert_barrier.wait(timeout=10)
+        try:
+            return original_create(**kwargs)
+        finally:
+            if sqlite_race:
+                # Keep the winner's transaction open until the loser has
+                # attempted its INSERT, guaranteeing the lock upgrade race.
+                insert_finished_barrier.wait(timeout=10)
+
+    monkeypatch.setattr(Scan.objects, 'create', synchronized_create)
     payload = scans_router.ScanCreate(
         **{
             **_body(project.id, asset.id),
@@ -377,3 +403,94 @@ def test_scan_delete_requires_scan_control_permission_and_preserves_evidence(api
     removed = client.delete(f'/scans/{pending.pk}')
     assert removed.status_code == 200, removed.text
     assert not Scan.objects.filter(pk=pending.pk).exists()
+
+
+def test_scan_read_routes_deny_then_allow_explicit_permission(api_fixture):
+    client, user, project, asset = api_fixture
+    scan = Scan.objects.create(
+        project=project, asset=asset, name='Read permission regression',
+        scan_type=Scan.Type.NETWORK, initiated_by=user, status=Scan.Status.COMPLETED,
+    )
+    paths = [
+        '/scans/',
+        f'/scans/{scan.pk}',
+        f'/scans/{scan.pk}/logs',
+        f'/scans/{scan.pk}/engine-executions',
+        f'/scans/{scan.pk}/progress',
+        '/api/v1/evidence/',
+    ]
+
+    user.granted_permissions = ['project.read']
+    user.save(update_fields=['granted_permissions'])
+    for path in paths:
+        denied = client.get(path)
+        assert denied.status_code == 403, (path, denied.text)
+        assert denied.json()['detail'] == 'Permission required: scan.read'
+
+    user.granted_permissions = ['project.read', 'scan.read']
+    user.save(update_fields=['granted_permissions'])
+    for path in paths:
+        allowed = client.get(path)
+        assert allowed.status_code == 200, (path, allowed.text)
+
+
+@pytest.mark.parametrize(
+    ('action', 'orchestrator_method', 'permission'),
+    [
+        ('start', 'start_scan', 'scan.create'),
+        ('pause', 'pause_scan', 'scan.restart'),
+        ('resume', 'resume_scan', 'scan.restart'),
+        ('cancel', 'cancel_scan', 'scan.cancel'),
+        ('restart', 'restart_scan', 'scan.restart'),
+    ],
+)
+def test_scan_control_routes_deny_without_specific_permission(
+    api_fixture, monkeypatch, action, orchestrator_method, permission,
+):
+    from unittest.mock import AsyncMock
+    from fastapi_app import main as main_module
+
+    client, user, project, asset = api_fixture
+    scan = Scan.objects.create(
+        project=project, asset=asset, name=f'{action} permission regression',
+        scan_type=Scan.Type.NETWORK, initiated_by=user, status=Scan.Status.PENDING,
+    )
+    user.granted_permissions = ['project.read', 'scan.read']
+    user.save(update_fields=['granted_permissions'])
+    orchestrator_call = AsyncMock(return_value={'status': 'unexpected'})
+    monkeypatch.setattr(main_module.scan_orchestrator, orchestrator_method, orchestrator_call)
+
+    response = client.post(f'/scans/{scan.pk}/{action}')
+
+    assert response.status_code == 403, response.text
+    assert response.json()['detail'] == f'Permission required: {permission}'
+    orchestrator_call.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ('action', 'orchestrator_method', 'result_status'),
+    [('pause', 'pause_scan', 'paused'), ('resume', 'resume_scan', 'running')],
+)
+def test_pause_resume_allow_scan_restart_and_call_orchestrator(
+    api_fixture, monkeypatch, action, orchestrator_method, result_status,
+):
+    from unittest.mock import AsyncMock
+    from fastapi_app import main as main_module
+
+    client, user, project, asset = api_fixture
+    scan = Scan.objects.create(
+        project=project, asset=asset, name=f'{action} allow regression',
+        scan_type=Scan.Type.NETWORK, initiated_by=user, status=Scan.Status.RUNNING,
+    )
+    user.granted_permissions = ['project.read', 'scan.read', 'scan.restart']
+    user.save(update_fields=['granted_permissions'])
+    orchestrator_call = AsyncMock(return_value={'status': result_status})
+    monkeypatch.setattr(main_module.scan_orchestrator, orchestrator_method, orchestrator_call)
+
+    response = client.post(f'/scans/{scan.pk}/{action}')
+
+    assert response.status_code == 200, response.text
+    assert response.json()['status'] == result_status
+    orchestrator_call.assert_awaited_once()
+    assert orchestrator_call.await_args.args[0] == str(scan.pk)
+    assert orchestrator_call.await_args.args[1]['user_id'] == str(user.pk)

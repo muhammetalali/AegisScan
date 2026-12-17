@@ -18,6 +18,8 @@ beforeEach(() => {
     if (path === '/reports/?limit=100') return []
     if (path === '/dashboard/summary') return {}
     if (path === '/dashboard/risk-distribution') return {}
+    if (path === '/validations/validation-1') return { finding_id: 'finding-1' }
+    if (path === '/vulnerabilities/finding-1') return { project_id: 'second', scan_id: 'f4fb9b75-c98d-4cf9-b471-0c200c6d5971' }
     if (path.startsWith('/scans/?project_id=')) {
       const projectId = path.split('project_id=')[1]?.split('&')[0]
       const offset = Number(path.split('offset=')[1] ?? 0)
@@ -62,6 +64,19 @@ describe('report generator project picker', () => {
     expect(api.post).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('opens assurance deep links as a reviewed report draft bound to the real validation scan', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/reports?control_id=control-1&validation_id=validation-1']}><Reports /></MemoryRouter></QueryClientProvider>)
+
+    const dialog = await screen.findByRole('dialog', { name: 'Generate report' })
+    expect((screen.getByLabelText('Project') as HTMLSelectElement).value).toBe('second')
+    await screen.findByRole('option', { name: 'CIDR 192.168.49.0/24 · completed' })
+    expect((screen.getByLabelText('Select scan') as HTMLSelectElement).value).toBe('f4fb9b75-c98d-4cf9-b471-0c200c6d5971')
+    expect((screen.getByLabelText('Title') as HTMLInputElement).value).toBe('Assurance report — control-1')
+    expect(dialog).toBeTruthy()
+    expect(api.post).not.toHaveBeenCalled()
   })
 
   it('creates one report bound to the selected scan on the second scan page, and resets it on project change', async () => {

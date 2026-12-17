@@ -18,6 +18,7 @@ from .services.workflow_live_bridge import WorkflowLiveBridge
 from .services.policy_engine import initialize_policy_store
 from .core.config import settings
 from .core.dependencies import get_current_user, require_permission, _is_active_user
+from .core.csrf import CookieCSRFMiddleware
 from .core.security import verify_token
 from django_project.users.models import Permission, User
 logging.basicConfig(level=logging.INFO); logger=logging.getLogger(__name__)
@@ -37,8 +38,13 @@ async def lifespan(app:FastAPI):
         await workflow_bridge.stop()
         await scan_orchestrator.stop()
 app=FastAPI(title='AegisScan Platform API',description='Security Validation Platform - High Performance API Layer',version='1.0.0',lifespan=lifespan,docs_url='/docs',redoc_url='/redoc')
+app.add_middleware(CookieCSRFMiddleware,allowed_origins=settings.CORS_ORIGINS,auth_cookie_name=settings.AUTH_ACCESS_COOKIE)
 app.add_middleware(CORSMiddleware,allow_origins=settings.CORS_ORIGINS,allow_credentials=True,allow_methods=['*'],allow_headers=['*'])
 require_engine_admin=require_permission(Permission.SYSTEM_SETTINGS)
+require_scan_create=require_permission(Permission.SCAN_CREATE)
+require_scan_read=require_permission(Permission.SCAN_READ)
+require_scan_cancel=require_permission(Permission.SCAN_CANCEL)
+require_scan_restart=require_permission(Permission.SCAN_RESTART)
 @sync_to_async
 def _scan_access(scan_id:str,user_id:str)->bool:
     from django_project.scans.models import Scan
@@ -256,22 +262,22 @@ app.include_router(audit.router,prefix='/api',tags=['Audit']); app.include_route
 app.include_router(enterprise.router,prefix='/api/v1/enterprise',tags=['Enterprise']); app.include_router(enterprise_extra.router,prefix='/api/v1/enterprise',tags=['Enterprise Integrations']); app.include_router(enterprise_gap.router,prefix='/api/v1/enterprise-gap',tags=['Enterprise Gap Closure']); app.include_router(plugin_registry.router,prefix='/api/v1/plugins',tags=['Plugin Registry'])
 @app.post('/scans/{scan_id}/start')
 @app.post('/api/v1/scans/{scan_id}/start')
-async def start_scan(scan_id:str,user=Depends(get_current_user)): return await scan_orchestrator.start_scan(scan_id,user)
+async def start_scan(scan_id:str,user=Depends(require_scan_create)): return await scan_orchestrator.start_scan(scan_id,user)
 @app.post('/scans/{scan_id}/pause')
 @app.post('/api/v1/scans/{scan_id}/pause')
-async def pause_scan(scan_id:str,user=Depends(get_current_user)): return await scan_orchestrator.pause_scan(scan_id,user)
+async def pause_scan(scan_id:str,user=Depends(require_scan_restart)): return await scan_orchestrator.pause_scan(scan_id,user)
 @app.post('/scans/{scan_id}/resume')
 @app.post('/api/v1/scans/{scan_id}/resume')
-async def resume_scan(scan_id:str,user=Depends(get_current_user)): return await scan_orchestrator.resume_scan(scan_id,user)
+async def resume_scan(scan_id:str,user=Depends(require_scan_restart)): return await scan_orchestrator.resume_scan(scan_id,user)
 @app.post('/scans/{scan_id}/cancel')
 @app.post('/api/v1/scans/{scan_id}/cancel')
-async def cancel_scan(scan_id:str,user=Depends(get_current_user)): return await scan_orchestrator.cancel_scan(scan_id,user)
+async def cancel_scan(scan_id:str,user=Depends(require_scan_cancel)): return await scan_orchestrator.cancel_scan(scan_id,user)
 @app.post('/scans/{scan_id}/restart')
 @app.post('/api/v1/scans/{scan_id}/restart')
-async def restart_scan(scan_id:str,user=Depends(get_current_user)): return await scan_orchestrator.restart_scan(scan_id,user)
+async def restart_scan(scan_id:str,user=Depends(require_scan_restart)): return await scan_orchestrator.restart_scan(scan_id,user)
 @app.get('/scans/{scan_id}/progress')
 @app.get('/api/v1/scans/{scan_id}/progress')
-async def get_scan_progress(scan_id:str,user=Depends(get_current_user)): return await scan_orchestrator.get_progress(scan_id,user)
+async def get_scan_progress(scan_id:str,user=Depends(require_scan_read)): return await scan_orchestrator.get_progress(scan_id,user)
 async def _list_engines(user=Depends(get_current_user)): return await scan_orchestrator.list_engines()
 async def _enable_engine(engine_name:str,user=Depends(require_engine_admin)): return await scan_orchestrator.enable_engine(engine_name)
 async def _disable_engine(engine_name:str,user=Depends(require_engine_admin)): return await scan_orchestrator.disable_engine(engine_name)

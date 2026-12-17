@@ -3,11 +3,14 @@ from __future__ import annotations
 import time
 import uuid
 
-from django.conf import settings
 from django.utils.deprecation import MiddlewareMixin
 
 from django_project.audit.models import AuditLog
 from django_project.audit.services import append_audit, client_ip_from_request
+
+
+class AuditPersistenceError(RuntimeError):
+    """The API mutation must not report success without its audit record."""
 
 
 class EnterpriseAuditMiddleware(MiddlewareMixin):
@@ -78,9 +81,16 @@ class EnterpriseAuditMiddleware(MiddlewareMixin):
                 error_message=str(exception)[:4000] if exception else '',
                 duration_ms=max(0, round((time.monotonic() - started_at) * 1000)),
             )
-        except Exception:
-            if settings.DEBUG:
-                raise
+        except Exception as exc:
+            # process_response runs for mutations only (see the early return
+            # above). Never convert an audit outage into a successful mutation
+            # response in production; non-mutating requests remain unaffected.
+            # This is response fail-closed behavior, not a claim of rollback:
+            # the view has already run, so any view-side effects need their own
+            # transaction boundary if atomic rollback is required.
+            raise AuditPersistenceError(
+                'Audit record could not be persisted; refusing the mutation response'
+            ) from exc
 
     @staticmethod
     def _resource(path: str) -> tuple[str, str]:

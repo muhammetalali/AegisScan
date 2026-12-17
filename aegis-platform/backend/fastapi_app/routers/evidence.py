@@ -12,9 +12,11 @@ from django.db.models import Q
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
 
-from ..core.dependencies import get_current_user, project_access_q
+from django_project.users.models import Permission
+from ..core.dependencies import project_access_q, require_permission
 
 router = APIRouter()
+require_scan_read = require_permission(Permission.SCAN_READ)
 
 
 class EvidenceResponse(BaseModel):
@@ -92,7 +94,7 @@ async def list_evidence(
     evidence_type: Optional[str] = None,
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
-    user=Depends(get_current_user),
+    user=Depends(require_scan_read),
 ):
     rows = await _list_evidence(str(user.get('user_id')), project_id, finding_id, scan_id, asset_id, source, evidence_type, limit, offset)
     return [_serialize(item) for item in rows]
@@ -109,7 +111,7 @@ def _get_evidence(evidence_id: str, user_id: str):
 
 
 @router.get('/{evidence_id}', response_model=EvidenceResponse)
-async def get_evidence(evidence_id: str, user=Depends(get_current_user)):
+async def get_evidence(evidence_id: str, user=Depends(require_scan_read)):
     item = await _get_evidence(evidence_id, str(user.get('user_id')))
     if not item:
         raise HTTPException(status_code=404, detail='Evidence not found')
@@ -179,7 +181,7 @@ def _visual_png_from_evidence(item: Any) -> bytes | None:
 
 
 @router.get('/{evidence_id}/visual', response_class=Response)
-async def get_visual_evidence(evidence_id: str, user=Depends(get_current_user)):
+async def get_visual_evidence(evidence_id: str, user=Depends(require_scan_read)):
     item = await _get_evidence(evidence_id, str(user.get('user_id')))
     if item is None:
         raise HTTPException(status_code=404, detail='Evidence not found')

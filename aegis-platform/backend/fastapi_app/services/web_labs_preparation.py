@@ -74,9 +74,15 @@ def _web_target(asset: Asset) -> str:
 
 def _provider_metadata(project_id: str) -> tuple[dict[str, Any], list[str]]:
     # One latest decision per provider, including revocation; never search back for a grant.
-    candidates = list(ProviderApprovalDecision.objects.filter(
+    decisions = ProviderApprovalDecision.objects.filter(
         project_id=project_id, capability=BURP_MCP_CAPABILITY_ID,
-    ).order_by('provider_name', '-decision_version', '-created_at', '-id').distinct('provider_name')[:2])
+    ).order_by('provider_name', '-decision_version', '-created_at', '-id').iterator()
+    latest_by_provider = {}
+    for decision in decisions:
+        latest_by_provider.setdefault(decision.provider_name, decision)
+        if len(latest_by_provider) == 2:
+            break
+    candidates = list(latest_by_provider.values())
     if len(candidates) != 1:
         return {'state': 'missing' if not candidates else 'ambiguous', 'decision_ref': None}, []
     decision = candidates[0]

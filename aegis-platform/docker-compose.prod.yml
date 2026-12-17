@@ -13,6 +13,7 @@ x-backend-production-environment: &backend-production-environment
   CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-}
   CSRF_TRUSTED_ORIGINS: ${CSRF_TRUSTED_ORIGINS:-}
   AEGIS_SCAN_SCOPE_MODE: ${AEGIS_SCAN_SCOPE_MODE:-asset-authorization}
+  ALLOW_SINGLE_LABEL_SCAN_TARGETS: "0"
   AEGIS_LAB_NETWORK_CIDRS: ${AEGIS_LAB_NETWORK_CIDRS:-}
   DJANGO_SETTINGS_MODULE: django_project.settings
 
@@ -56,7 +57,7 @@ services:
     environment:
       <<: *backend-production-environment
       AUTHORIZED_SCAN_TARGETS: ${AUTHORIZED_SCAN_TARGETS:-}
-      AEGIS_ASSESSMENT_LAUNCHER_MODE: ${AEGIS_ASSESSMENT_LAUNCHER_MODE:-single-operator-lab}
+      AEGIS_ASSESSMENT_LAUNCHER_MODE: ${AEGIS_ASSESSMENT_LAUNCHER_MODE:-asset-authorization}
       AEGIS_SEMGREP_UPLOAD_ROOT: /var/lib/aegis-semgrep/uploads
       # LM Studio is hosted on the Windows VMnet8 interface; model plans never execute tools.
       AEGIS_LM_STUDIO_BASE_URL: ${AEGIS_LM_STUDIO_BASE_URL:-}

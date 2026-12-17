@@ -21,7 +21,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from aegis.core.data_manager import DataManager
 from aegis.core.event_bus import EventBus
-from aegis.models.evidence import EvidenceCategory, EvidenceType
+from aegis.models.evidence import EvidenceCategory, EvidenceType, hash_evidence_content
 from aegis.models.finding import Finding, FindingStatus, Severity
 
 logger = logging.getLogger("aegis.operational.correlation")
@@ -150,6 +150,11 @@ class CorrelationEngine:
         unique: List[Dict[str, Any]] = []
         for ev in evidences:
             h = ev.get("content_hash")
+            if ev.get("source_tool") and ev.get("description"):
+                h = hash_evidence_content(
+                    ev["source_tool"], ev.get("evidence_type", "unknown"),
+                    ev.get("location"), ev["description"], ev.get("raw_data"),
+                )
             if h:
                 if h in seen:
                     continue

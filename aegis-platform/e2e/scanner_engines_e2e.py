@@ -4,6 +4,16 @@ from __future__ import annotations
 import os,sys,time,uuid
 from typing import Any
 import requests
+
+def report_unhandled(exc_type,exc,_traceback):
+ message=f'SCANNER_ENGINES_REAL_E2E=FAIL: {exc_type.__name__}: {exc}'
+ if os.getenv('GITHUB_ACTIONS'):
+  annotation=message.replace('%','%25').replace('\r','%0D').replace('\n','%0A')[:6000]
+  print(f'::error::{annotation}',flush=True)
+ print(message,file=sys.stderr,flush=True)
+ sys.__excepthook__(exc_type,exc,_traceback)
+sys.excepthook=report_unhandled
+
 BASE=os.getenv('AEGIS_BASE_URL','http://localhost'); API_ROOT=os.getenv('AEGIS_FASTAPI_URL',BASE); API=f'{API_ROOT}/api/v1'; DJANGO=os.getenv('AEGIS_DJANGO_URL',f'{BASE}/api/v1'); TARGET=os.getenv('AEGIS_E2E_TARGET','aegis-scan-target'); MASSCAN_TARGET=os.getenv('AEGIS_MASSCAN_TARGET','10.251.0.10'); TIMEOUT=int(os.getenv('AEGIS_E2E_TIMEOUT','600')); VERIFY=os.getenv('AEGIS_VERIFY_TLS','true').lower() not in {'0','false','no'}; EMAIL=os.environ['AEGIS_E2E_EMAIL']; PASSWORD=os.environ['AEGIS_E2E_PASSWORD']; GOV_ORG_ID=os.environ['AEGIS_E2E_GOV_ORG_ID']; APPROVER_MEMBERSHIP_ID=os.environ['AEGIS_E2E_APPROVER_MEMBERSHIP_ID']; APPROVER_EMAIL=os.environ['AEGIS_E2E_APPROVER_EMAIL']; APPROVER_PASSWORD=os.environ['AEGIS_E2E_APPROVER_PASSWORD']
 def req(s:requests.Session,method:str,url:str,expected:set[int],**kwargs)->dict[str,Any]|list[Any]:
  r=s.request(method,url,timeout=30,verify=VERIFY,**kwargs); print(f'E2E_HTTP stage="{method} {url}" status={r.status_code}',flush=True)
@@ -38,13 +48,13 @@ def authorize(s,approver,project_id,asset_id,marker):
  if not current or current.get('authorized') is not True or current.get('currently_valid') is not True: raise RuntimeError(f'{marker} authoritative authorization decision missing or invalid for {asset_id}: {history!r}')
  return decision_id
 def main()->int:
- s=requests.Session(); token=csrf(s); headers={'X-CSRFToken':token,'Referer':f'{BASE}/'}; req(s,'POST',f'{DJANGO}/auth/login/',{200},json={'email':EMAIL,'password':PASSWORD},headers=headers); token=csrf(s); headers['X-CSRFToken']=token
+ s=requests.Session(); token=csrf(s); headers={'X-CSRFToken':token,'Referer':f'{BASE}/'}; req(s,'POST',f'{DJANGO}/auth/login/',{200},json={'email':EMAIL,'password':PASSWORD},headers=headers); token=csrf(s); headers['X-CSRFToken']=token; s.headers.update(headers)
  project=req(s,'POST',f'{DJANGO}/projects/',{201},json={'name':f'Scanner Engine E2E {uuid.uuid4().hex[:10]}','description':'Authorized scanner engine black-box E2E','environment':'development'},headers=headers); pid=str(project['id'])
  binding=req(s,'POST',f'{API}/enterprise/projects/{pid}/tenant',{200},params={'organization_id':GOV_ORG_ID})
  if str(binding.get('organization_id') or '')!=GOV_ORG_ID: raise RuntimeError(f'Project tenant binding did not persist: {binding!r}')
  grant=req(s,'POST',f'{API}/assurance/governance/responsibilities/grants',{200},json={'organization_id':GOV_ORG_ID,'membership_id':APPROVER_MEMBERSHIP_ID,'responsibility':'authorization_approver','scope_kind':'project','project_id':pid,'reason':'Independent scanner E2E asset authorization approval duty.','idempotency_key':f'scanner-e2e-authorization-responsibility-{pid}'})
  if str(grant.get('membership_id') or '')!=APPROVER_MEMBERSHIP_ID or grant.get('responsibility')!='authorization_approver': raise RuntimeError(f'Authorization responsibility grant did not persist: {grant!r}')
- approver=requests.Session(); approver.verify=VERIFY; approver_csrf=csrf(approver); approver_headers={'X-CSRFToken':approver_csrf,'Referer':f'{BASE}/'}; req(approver,'POST',f'{DJANGO}/auth/login/',{200},json={'email':APPROVER_EMAIL,'password':APPROVER_PASSWORD},headers=approver_headers)
+ approver=requests.Session(); approver.verify=VERIFY; approver_csrf=csrf(approver); approver_headers={'X-CSRFToken':approver_csrf,'Referer':f'{BASE}/'}; req(approver,'POST',f'{DJANGO}/auth/login/',{200},json={'email':APPROVER_EMAIL,'password':APPROVER_PASSWORD},headers=approver_headers); approver_csrf=csrf(approver); approver_headers['X-CSRFToken']=approver_csrf; approver.headers.update(approver_headers)
  nmap_asset=asset(s,pid,'Nmap target','ip_address',{'host':TARGET},['e2e','nmap']); nmap_auth=authorize(s,approver,pid,nmap_asset,'nmap')
  masscan_asset=asset(s,pid,'Masscan target','network_range',{'cidr':MASSCAN_TARGET},['e2e','masscan']); masscan_auth=authorize(s,approver,pid,masscan_asset,'masscan')
  nuclei_asset=asset(s,pid,'Nuclei target','website',{'url':f'http://{TARGET}'},['e2e','nuclei']); nuclei_auth=authorize(s,approver,pid,nuclei_asset,'nuclei')
@@ -72,6 +82,4 @@ def main()->int:
   if str(result_data.get('authorization_decision_id') or '') != authorization_id: raise RuntimeError(f'{engine} execution authorization provenance mismatch: expected={authorization_id} execution={matching[0]}')
   results[engine]={'scan_id':sid,'findings_count':state.get('findings_count',0),'evidence_count':len(scanner),'authorization_decision_id':result_data.get('authorization_decision_id')}
  print('SCANNER_ENGINES_REAL_E2E=PASS');print(f'project_id={pid}');print(results);return 0
-if __name__=='__main__':
- try:raise SystemExit(main())
- except Exception as exc:print(f'SCANNER_ENGINES_REAL_E2E=FAIL: {exc}',file=sys.stderr);raise
+if __name__=='__main__':raise SystemExit(main())

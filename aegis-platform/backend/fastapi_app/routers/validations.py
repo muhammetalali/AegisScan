@@ -34,12 +34,15 @@ def _employee_may_validate(user_id: str, scan_type: str) -> bool:
 
 
 def _visible_validation_runs(user_id: str):
-    """Only the verified primary owner may review company finding-linked runs."""
+    """Scope linked runs to current project access, not historical run ownership."""
     from django.db.models import Q
     runs = ValidationRun.objects.all()
     if is_primary_company_owner(user_id):
         return runs.filter(Q(user_id=user_id) | Q(finding__project__isnull=False)).distinct()
-    return runs.filter(user_id=user_id)
+    return runs.filter(user_id=user_id).filter(
+        Q(finding__isnull=True)
+        | project_access_q(user_id, relation='finding__project')
+    ).distinct()
 
 
 ALLOWED_TYPES = {'url', 'ip', 'api'}
@@ -331,6 +334,130 @@ async def get_validation(vid: UUID, user=Depends(get_current_user)):
 async def get_validation_result(vid: UUID, user=Depends(get_current_user)):
     result = await _get_result(vid, str(user.get('user_id')))
     if not result:
+        raise HTTPException(status_code=404, detail='Validation not found')
+    return result
+
+
+def _finding_payload(finding: Vulnerability, evidence_ids: list[str]) -> dict[str, Any]:
+    asset = finding.asset
+    configuration = asset.configuration if asset and isinstance(asset.configuration, dict) else {}
+    asset_identity = next(
+        (str(configuration[key]).strip() for key in ('url', 'ip', 'host', 'domain', 'cidr', 'path')
+         if configuration.get(key) and str(configuration[key]).strip()),
+        asset.name if asset else '',
+    )
+    return {
+        'id': str(finding.id),
+        'title': finding.title,
+        'description': finding.description,
+        'impact': (finding.raw_data or {}).get('impact', '') if isinstance(finding.raw_data, dict) else '',
+        'category': finding.category,
+        'cwe': finding.cwe_id,
+        'cvss': finding.cvss_score,
+        'severity': finding.severity,
+        'status': finding.status,
+        'confidence': finding.confidence,
+        'asset': asset_identity,
+        'evidence_ids': evidence_ids,
+        'remediation': finding.remediation,
+    }
+
+
+def _validation_workspace(v: ValidationRun) -> dict[str, Any]:
+    result = v.result if isinstance(v.result, dict) else {}
+    # Only a completed run may present the current finding as its outcome.
+    # True and completed legacy results without the marker preserve the
+    # documented presentation. Evidence remains tied to the attempt even when
+    # the result is negative, queued, or failed and has no finding display.
+    source_finding = v.finding
+    finding = (
+        source_finding
+        if v.status == ValidationRun.Status.COMPLETED and result.get('finding_present') is not False
+        else None
+    )
+    evidence = []
+    if source_finding:
+        for item in Evidence.objects.filter(finding_id=source_finding.id).order_by('-collected_at')[:200]:
+            metadata = item.metadata if isinstance(item.metadata, dict) else {}
+            if str(metadata.get('validation_run_id') or metadata.get('validation_id') or '') == str(v.id):
+                evidence.append(item)
+    findings = [_finding_payload(finding, [str(item.id) for item in evidence])] if finding else []
+    severity_counts = {finding.severity: 1} if finding else {}
+    assets = []
+    if finding and finding.asset:
+        asset = finding.asset
+        configuration = asset.configuration if isinstance(asset.configuration, dict) else {}
+        assets.append({
+            'id': str(asset.id), 'name': asset.name, 'type': asset.type,
+            'ip': configuration.get('ip') or configuration.get('host') or configuration.get('url') or '',
+            'services': configuration.get('services') if isinstance(configuration.get('services'), list) else [],
+        })
+    controls = []
+    if finding and finding.remediation.strip():
+        controls.append({
+            'id': f'remediation-{finding.id}',
+            'title': f'Remediate: {finding.title}',
+            'remediation': finding.remediation,
+            'priority': 'P1' if finding.severity in {'critical', 'high'} else 'P2',
+            'verification': f'Run an authorized re-validation and compare the recorded result for validation {v.id}.',
+            'finding_ids': [str(finding.id)],
+        })
+    return {
+        'overview': {
+            'risk_score': finding.risk_score if finding else 0,
+            'findings_count': len(findings),
+            'assets_count': len(assets),
+            'evidence_count': len(evidence),
+            'severity_counts': severity_counts,
+            'engines_executed': len(v.engines or []),
+            'validation_summary': f'{v.status}; progress {v.progress}%; phase {v.current_phase}',
+        },
+        'assets': assets,
+        'findings': findings,
+        'controls': controls,
+        'result': result,
+    }
+
+
+@sync_to_async
+def _get_workspace(vid: UUID, user_id: str):
+    validation = _visible_validation_runs(user_id).select_related('finding__asset').filter(id=vid).first()
+    return _validation_workspace(validation) if validation else None
+
+
+@sync_to_async
+def _get_workspace_findings(vid: UUID, user_id: str, severity: str, query: str):
+    validation = _visible_validation_runs(user_id).select_related('finding__asset').filter(id=vid).first()
+    if not validation:
+        return None
+    workspace = _validation_workspace(validation)
+    severity = severity.strip().lower()
+    query = query.strip().lower()
+    items = [
+        item for item in workspace['findings']
+        if (not severity or item['severity'].lower() == severity)
+        and (not query or query in ' '.join(str(item.get(key) or '') for key in ('title', 'asset', 'category')).lower())
+    ]
+    return {'items': items}
+
+
+@router.get('/validations/{vid}/results')
+async def get_validation_workspace(vid: UUID, user=Depends(get_current_user)):
+    workspace = await _get_workspace(vid, str(user.get('user_id')))
+    if workspace is None:
+        raise HTTPException(status_code=404, detail='Validation not found')
+    return workspace
+
+
+@router.get('/validations/{vid}/findings')
+async def get_validation_findings(
+    vid: UUID,
+    severity: str = '',
+    q: str = '',
+    user=Depends(get_current_user),
+):
+    result = await _get_workspace_findings(vid, str(user.get('user_id')), severity, q)
+    if result is None:
         raise HTTPException(status_code=404, detail='Validation not found')
     return result
 

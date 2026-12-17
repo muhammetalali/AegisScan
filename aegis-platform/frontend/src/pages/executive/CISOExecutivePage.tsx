@@ -17,5 +17,5 @@ export const CISOExecutivePage = () => {
   if (query.error || !query.data) return <div className="mx-auto grid min-h-[70vh] max-w-xl place-items-center p-6 text-center"><div><h1 className="text-lg font-bold">Executive posture unavailable</h1><p className="mt-2 text-sm text-muted-foreground">The CISO view needs live dashboard and assurance data. No simulated executive metrics are shown when the API is unavailable.</p><button type="button" onClick={() => query.refetch()} className="mt-4 inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold hover:bg-muted"><RefreshCw className="h-3.5 w-3.5" /> Retry</button></div></div>
   const c = query.data.correlation ?? {}
   const model: ExecutiveSecurityModel = { ...query.data.model, assuranceConflicts: Number(c.conflicts ?? 0), assuranceConfidence: Number(c.confidence ?? 0) }
-  return <CISOExecutiveView model={model} onOpenReports={() => { window.location.assign('/reports') }} onOpenConflicts={() => { window.location.assign('/assurance/conflicts') }} />
+  return <CISOExecutiveView model={model} />
 }

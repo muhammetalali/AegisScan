@@ -19,6 +19,7 @@ import networkx as nx
 
 from aegis.core.crypto import decrypt_text, encrypt_text, is_encrypted
 from aegis.core.exceptions import DataManagerError
+from aegis.models.evidence import hash_evidence_content, hash_evidence_legacy
 
 logger = logging.getLogger("aegis.data_manager")
 
@@ -56,6 +57,7 @@ CREATE TABLE IF NOT EXISTS evidences (
     confidence_weight REAL DEFAULT 0.5,
     context TEXT DEFAULT '{}',
     content_hash TEXT,
+    legacy_content_hash TEXT,
     timestamp TIMESTAMP,
     FOREIGN KEY (scan_id) REFERENCES scans(id)
 );
@@ -156,10 +158,45 @@ class DataManager:
                 )
                 self._conn.row_factory = sqlite3.Row
                 self._conn.executescript(_SCHEMA)
+                columns = {row[1] for row in self._conn.execute("PRAGMA table_info(evidences)")}
+                if "legacy_content_hash" not in columns:
+                    self._conn.execute("ALTER TABLE evidences ADD COLUMN legacy_content_hash TEXT")
+                self._conn.execute("CREATE INDEX IF NOT EXISTS idx_evidences_legacy_hash ON evidences(legacy_content_hash)")
                 self._conn.commit()
+                self._migrate_evidence_hashes()
                 logger.info("قاعدة البيانات جاهزة: %s", self.db_path)
         except sqlite3.Error as exc:
             raise DataManagerError(f"فشل تهيئة قاعدة البيانات: {exc}") from exc
+
+    def _migrate_evidence_hashes(self) -> None:
+        """Canonicalize legacy rows while retaining their historical lookup key."""
+        rows = self.execute_query(
+            "SELECT id, source_tool, evidence_type, description, location, raw_data, "
+            "content_hash, legacy_content_hash FROM evidences"
+        )
+        for row in rows:
+            raw = row.get("raw_data")
+            if isinstance(raw, str) and is_encrypted(raw):
+                if not self._key:
+                    logger.warning("تعذر ترحيل بصمة دليل مشفر دون مفتاح: %s", row["id"])
+                    continue
+                raw = decrypt_text(raw, self._key)
+            previous = row.get("content_hash")
+            legacy = row.get("legacy_content_hash")
+            if not legacy and previous and len(previous) == 16:
+                legacy = previous
+            if not legacy:
+                legacy = hash_evidence_legacy(
+                    row["source_tool"], row["evidence_type"], row.get("location"), row["description"],
+                )
+            canonical = hash_evidence_content(
+                row["source_tool"], row["evidence_type"], row.get("location"), row["description"], raw,
+            )
+            if previous != canonical or row.get("legacy_content_hash") != legacy:
+                self.execute_write(
+                    "UPDATE evidences SET content_hash = ?, legacy_content_hash = ? WHERE id = ?",
+                    (canonical, legacy, row["id"]),
+                )
 
     # ─── تنفيذ عام ────────────────────────────────────────────
 
@@ -186,6 +223,19 @@ class DataManager:
 
     def save_evidence(self, evidence: Dict[str, Any]) -> str:
         raw = evidence.get("raw_data")
+        previous_hash = evidence.get("content_hash") or evidence.get("hash")
+        legacy_hash = evidence.get("legacy_content_hash")
+        if not legacy_hash and previous_hash and len(previous_hash) == 16:
+            legacy_hash = previous_hash
+        if not legacy_hash:
+            legacy_hash = hash_evidence_legacy(
+                evidence.get("source_tool"), evidence.get("evidence_type", "unknown"),
+                evidence.get("location"), evidence.get("description"),
+            )
+        canonical_hash = hash_evidence_content(
+            evidence.get("source_tool"), evidence.get("evidence_type", "unknown"),
+            evidence.get("location"), evidence.get("description"), raw,
+        )
         stored_raw = raw
         if raw and self._encrypt_raw:
             stored_raw = encrypt_text(raw, self._key)
@@ -194,8 +244,8 @@ class DataManager:
             """
             INSERT OR REPLACE INTO evidences
             (id, scan_id, source_tool, evidence_type, category, description,
-             location, raw_data, confidence_weight, context, content_hash, timestamp)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             location, raw_data, confidence_weight, context, content_hash, legacy_content_hash, timestamp)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 evidence.get("id"),
@@ -208,7 +258,8 @@ class DataManager:
                 stored_raw,
                 evidence.get("confidence_weight", 0.5),
                 json.dumps(evidence.get("context", {}), ensure_ascii=False),
-                evidence.get("content_hash") or evidence.get("hash"),
+                canonical_hash,
+                legacy_hash,
                 _iso(evidence.get("timestamp")),
             ),
         )

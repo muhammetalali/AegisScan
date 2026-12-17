@@ -156,6 +156,14 @@ def validate(model: dict) -> list[str]:
     if not password or password == 'change-me':
         failures.append('Production PostgreSQL password is missing or uses the development default')
 
+    fastapi_env = services.get('fastapi', {}).get('environment') or {}
+    launcher_mode = str(fastapi_env.get('AEGIS_ASSESSMENT_LAUNCHER_MODE', '')).strip().lower()
+    if launcher_mode != 'asset-authorization':
+        failures.append(
+            'fastapi must require governed/explicit asset authorization for Assessment Launcher '
+            '(AEGIS_ASSESSMENT_LAUNCHER_MODE=asset-authorization)'
+        )
+
     canonical_lab_scope = str(
         (services.get('fastapi', {}).get('environment') or {}).get('AEGIS_LAB_NETWORK_CIDRS', '')
     ).strip()

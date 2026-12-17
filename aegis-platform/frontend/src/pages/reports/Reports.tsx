@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Download, FileText, Plus, RefreshCw, ShieldCheck, X } from 'lucide-react'
 import { apiHelpers } from '@/services/api'
@@ -11,13 +11,20 @@ import { loadAssessmentProjects } from '@/pages/assessments/AssessmentEntry'
 type Report={id:string;project_id:string;scan_id?:string|null;title:string;report_type:string;format:string;status:string;file_size:number;generated_by:string;created_at:string;completed_at?:string|null}
 type Project={id:string;name:string}
 type ProjectScan={id:string;name:string;status:string;project_id:string}
+type ValidationContext={finding_id?:string|null}
+type FindingContext={project_id?:string|null;scan_id?:string|null}
 
 export const Reports=()=>{
  const t=useLanguageStore(s=>s.t); const qc=useQueryClient(); const [open,setOpen]=useState(false); const [projectId,setProjectId]=useState(''); const [scanId,setScanId]=useState(''); const [title,setTitle]=useState(''); const [type,setType]=useState('full'); const [format,setFormat]=useState('pdf'); const [creating,setCreating]=useState(false)
+ const [searchParams]=useSearchParams(); const requestedControl=searchParams.get('control_id')?.trim()||''; const requestedValidation=searchParams.get('validation_id')?.trim()||''
  const reports=useQuery<Report[]>({queryKey:['reports-center'],queryFn:()=>apiHelpers.get<Report[]>('/reports/?limit=100')})
  const summary=useQuery<any>({queryKey:['reports-summary'],queryFn:()=>apiHelpers.get<any>('/dashboard/summary')})
  const risk=useQuery<any>({queryKey:['reports-risk'],queryFn:()=>apiHelpers.get<any>('/dashboard/risk-distribution')})
  const projects=useQuery<Project[]>({queryKey:['reports-projects'],queryFn:loadAssessmentProjects}); const projectItems=projects.data ?? []
+ const validationContext=useQuery<ValidationContext>({queryKey:['report-validation-context',requestedValidation],enabled:Boolean(requestedValidation),queryFn:()=>apiHelpers.get<ValidationContext>(`/validations/${encodeURIComponent(requestedValidation)}`)})
+ const contextFindingId=validationContext.data?.finding_id||''
+ const findingContext=useQuery<FindingContext>({queryKey:['report-finding-context',contextFindingId],enabled:Boolean(contextFindingId),queryFn:()=>apiHelpers.get<FindingContext>(`/vulnerabilities/${encodeURIComponent(contextFindingId)}`)})
+ useEffect(()=>{const finding=findingContext.data;if(!requestedValidation||!finding?.project_id)return;setProjectId(finding.project_id);setScanId(finding.scan_id||'');setTitle(requestedControl?`Assurance report — ${requestedControl}`:`Validation report — ${requestedValidation}`);setType('evidence');setOpen(true)},[findingContext.data,requestedControl,requestedValidation])
  const scans=useQuery<ProjectScan[]>({queryKey:['reports-scans',projectId],enabled:open&&Boolean(projectId),queryFn:async()=>{const all:ProjectScan[]=[];let offset=0;for(;;){const page=await apiHelpers.get<ProjectScan[]>(`/scans/?project_id=${encodeURIComponent(projectId)}&limit=100&offset=${offset}`);all.push(...page);if(page.length<100)return all;offset+=100}}})
  const create=async()=>{if(!projectId||!title.trim()||(scanId&&!scans.data?.some(s=>s.id===scanId&&s.project_id===projectId)))return;setCreating(true);try{await apiHelpers.post('/reports/',{project_id:projectId,scan_id:scanId||null,title:title.trim(),description:'',report_type:type,format,template_id:type});await qc.invalidateQueries({queryKey:['reports-center']});setOpen(false);setTitle('');setScanId('');toast.success(t('Report created successfully'))}catch(e:any){toast.error(e?.response?.data?.detail||e?.message||t('Unable to create report'))}finally{setCreating(false)}}
  const download=(id:string)=>{window.open(`/api/v1/reports/${id}/download`,'_blank','noopener,noreferrer')}

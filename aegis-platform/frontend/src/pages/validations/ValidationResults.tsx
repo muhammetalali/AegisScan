@@ -2,25 +2,24 @@ import { useState } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { ShieldCheck, Layers, Bug, FileText, Network, Route, Shield, ClipboardCheck, Download, Search, Eye, ChevronRight, Braces } from 'lucide-react'
+import { ShieldCheck, Layers, Bug, FileText, Network, Shield, ClipboardCheck, Download, Search, Eye, ChevronRight, Braces } from 'lucide-react'
 import { cn } from '@/utils/cn'
 import { apiHelpers } from '@/services/api'
 import Editor from '@monaco-editor/react'
 import { useLanguageStore } from '@/stores/languageStore'
 
-type Tab = 'overview'|'findings'|'evidence'|'graph'|'paths'|'controls'|'compliance'
+type Tab = 'overview'|'findings'|'evidence'|'graph'|'controls'|'compliance'
 
 const TABS: {id: Tab; label: string; icon: any}[] = [
   {id:'overview', label:'Overview', icon: Layers},
   {id:'findings', label:'Findings', icon: Bug},
   {id:'evidence', label:'Evidence', icon: FileText},
   {id:'graph', label:'Evidence Graph', icon: Network},
-  {id:'paths', label:'Attack Paths', icon: Route},
-  {id:'controls', label:'Controls', icon: Shield},
+  {id:'controls', label:'Remediation', icon: Shield},
   {id:'compliance', label:'Compliance', icon: ClipboardCheck},
 ]
 
-const TAB_GUIDE: Record<Tab,string> = { overview: 'Review the result summary and affected assets.', findings: 'See each observation and its severity. Select one for details.', evidence: 'Review the recorded proof linked to findings.', graph: 'Explore how assets and findings are connected.', paths: 'Review possible paths identified by the validation.', controls: 'See the suggested remediation and verification steps.', compliance: 'Review the available compliance mappings.' }
+const TAB_GUIDE: Record<Tab,string> = { overview: 'Review the result summary and affected assets.', findings: 'See each observation and its severity. Select one for details.', evidence: 'Review the recorded proof linked to findings.', graph: 'Explore how assets and findings are connected.', controls: 'Review the recorded remediation and authorized re-validation steps.', compliance: 'Review the available compliance mappings.' }
 
 const sevColor: Record<string,string> = {
   critical:'bg-red-600 text-white',
@@ -59,20 +58,8 @@ export const ValidationResults = () => {
 
   const { data: graphData } = useQuery({
     queryKey: ['val-graph', id],
-    queryFn: async () => apiHelpers.get<any>(`/validations/${id}/graph`),
+    queryFn: async () => apiHelpers.get<any>(`/assurance/graph/validations/${id}`),
     enabled: !!id && tab==='graph',
-  })
-
-  const { data: pathsData } = useQuery({
-    queryKey: ['val-paths', id],
-    queryFn: async () => apiHelpers.get<any>(`/validations/${id}/attack-paths`),
-    enabled: !!id && tab==='paths',
-  })
-
-  const { data: controlsData } = useQuery({
-    queryKey: ['val-controls', id],
-    queryFn: async () => apiHelpers.get<any>(`/validations/${id}/controls`),
-    enabled: !!id && tab==='controls',
   })
 
   const { data: complianceData } = useQuery({
@@ -88,8 +75,14 @@ export const ValidationResults = () => {
   })
 
   const overview = results?.overview
+  const validationStatus = String(validationMeta?.status || 'unknown').toLowerCase()
+  const statusClass = validationStatus === 'completed'
+    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+    : validationStatus === 'failed' || validationStatus === 'cancelled'
+      ? 'bg-red-50 text-red-700 border-red-200'
+      : 'bg-amber-50 text-amber-700 border-amber-200'
   const findings = findingsData?.items || []
-  const evidences = evidenceData?.items || []
+  const evidences = (Array.isArray(evidenceData) ? evidenceData : []).filter((item: any) => !evidenceFinding || item.finding_id === evidenceFinding)
 
   const exportJson = () => {
     if (!results) return
@@ -125,7 +118,7 @@ export const ValidationResults = () => {
             <div className="flex items-center gap-2">
               <ShieldCheck className="h-5 w-5 text-primary" />
               <span className="font-semibold text-base">{validationMeta?.target_value || results.assets?.[0]?.ip || t('Target not recorded')}</span>
-              <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs">{t('Completed')}</span>
+              <span className={cn('px-2 py-0.5 rounded-full border text-xs', statusClass)}>{t(validationStatus)}</span>
             </div>
             <p className="mt-2 text-xs text-muted-foreground">{t('This page summarizes findings, affected assets and saved evidence.')}</p><details className="mt-2 text-xs text-muted-foreground"><summary className="cursor-pointer">{t('Technical details')}</summary><div className="mt-2 font-mono" dir="ltr">{id} • {validationMeta?.created_at ? new Date(validationMeta.created_at).toLocaleString() : ''}</div></details>
           </div>
@@ -210,7 +203,7 @@ export const ValidationResults = () => {
                     <td className="px-3 py-2"><span className={cn('px-2 py-0.5 rounded text-[11px] font-medium', sevColor[f.severity] || 'bg-muted')}>{f.severity}</span></td>
                     <td className="px-3 py-2"><div className="font-medium">{f.title}</div><div className="text-muted-foreground text-[11px]">{f.category} • {f.cwe} • CVSS {f.cvss}</div></td>
                     <td className="px-3 py-2 font-mono">{f.asset || 'Asset unavailable'}</td>
-                    <td className="px-3 py-2">{f.confidence != null ? `${f.confidence}%` : 'Confidence unavailable'}</td>
+                    <td className="px-3 py-2 capitalize">{f.confidence || 'Confidence unavailable'}</td>
                     <td className="px-3 py-2"><span className={cn('px-1.5 py-0.5 rounded text-[11px] border', f.status==='reviewed' ? 'bg-emerald-50 border-emerald-200 text-emerald-700' : 'bg-amber-50 border-amber-200 text-amber-700')}>{f.status}</span></td>
                   </tr>
                 ))}
@@ -243,16 +236,16 @@ export const ValidationResults = () => {
             <div className="flex flex-wrap gap-2 items-center text-xs">
               {graphData ? (
                 <>
-                  {graphData.graph.nodes.slice(0,18).map((n:any)=> (
+                  {graphData.nodes.slice(0,18).map((n:any)=> (
                     <span key={n.id} className={cn('px-2 py-1 rounded-full border font-mono text-[11px]', n.type==='target' ? 'bg-primary text-primary-foreground border-primary' : n.type==='finding' ? 'bg-amber-100 border-amber-300 dark:bg-amber-900/30' : n.type==='evidence' ? 'bg-slate-100 border-slate-300 dark:bg-slate-800' : 'bg-card')}>{n.type}:{n.label}</span>
                   ))}
-                  <span className="text-muted-foreground">+ {graphData.graph.edges.length} relationships</span>
+                  <span className="text-muted-foreground">+ {graphData.edges.length} relationships</span>
                 </>
               ) : <span className="text-muted-foreground">Loading graph…</span>}
             </div>
             {graphData && (
               <div className="mt-4 grid gap-1 text-[11px] font-mono">
-                {graphData.graph.edges.slice(0,14).map((e:any,i:number)=> (
+                {graphData.edges.slice(0,14).map((e:any,i:number)=> (
                   <div key={i} className="flex items-center gap-2"><span className="px-1.5 py-0.5 rounded bg-card border">{e.from}</span><ChevronRight className="h-3 w-3 text-muted-foreground" /><span className="text-muted-foreground">{e.label}</span><ChevronRight className="h-3 w-3 text-muted-foreground" /><span className="px-1.5 py-0.5 rounded bg-card border">{e.to}</span></div>
                 ))}
               </div>
@@ -261,30 +254,12 @@ export const ValidationResults = () => {
         </div>
       )}
 
-      {tab==='paths' && (
-        <div className="space-y-3">
-          {(pathsData?.items || results.attack_paths || []).map((ap:any)=> (
-            <div key={ap.id} className="rounded-xl border bg-card p-4">
-              <div className="flex items-center justify-between"><span className="font-mono text-xs font-semibold">{ap.id}</span><span className={cn('text-xs px-2 py-0.5 rounded-full', ap.risk==='critical' ? 'bg-red-600 text-white' : 'bg-amber-500 text-white')}>{ap.risk}</span></div>
-              <div className="mt-2 flex flex-wrap items-center gap-1 text-xs">
-                <span className="px-2 py-1 rounded bg-muted font-mono">{ap.entry}</span><ChevronRight className="h-3 w-3" />
-                <span className="px-2 py-1 rounded bg-muted">{ap.discovery}</span><ChevronRight className="h-3 w-3" />
-                <span className="px-2 py-1 rounded bg-amber-100 dark:bg-amber-900/30">{ap.weakness}</span><ChevronRight className="h-3 w-3" />
-                <span className="px-2 py-1 rounded bg-destructive/10">{ap.impact}</span>
-              </div>
-              <div className="mt-2 text-[11px] font-mono text-muted-foreground">Chain: {(ap.chain || []).join(' → ')}</div>
-            </div>
-          ))}
-          {!(pathsData?.items || results.attack_paths || []).length && <div className="rounded-xl border bg-card p-6 text-center text-sm text-muted-foreground">No attack paths returned by the validation API.</div>}
-        </div>
-      )}
-
       {tab==='controls' && (
         <div className="rounded-xl border bg-card overflow-hidden">
           <table className="w-full text-xs">
             <thead><tr className="border-b bg-muted/20 text-muted-foreground"><th className="text-start px-3 py-2">Control</th><th className="text-start px-3 py-2">Remediation</th><th className="text-start px-3 py-2">Priority</th><th className="text-start px-3 py-2">Verification</th></tr></thead>
             <tbody>
-              {(controlsData?.items || results.controls || []).map((c:any)=> (
+              {(results.controls || []).map((c:any)=> (
                 <tr key={c.id} className="border-b">
                   <td className="px-3 py-2 font-medium">{c.title}</td>
                   <td className="px-3 py-2 text-muted-foreground">{c.remediation}</td>
@@ -294,7 +269,7 @@ export const ValidationResults = () => {
               ))}
             </tbody>
           </table>
-          {!(controlsData?.items || results.controls || []).length && <div className="p-6 text-center text-sm text-muted-foreground">No controls returned by the validation API.</div>}
+          {!(results.controls || []).length && <div className="p-6 text-center text-sm text-muted-foreground">No controls returned by the validation API.</div>}
         </div>
       )}
 
@@ -303,7 +278,7 @@ export const ValidationResults = () => {
           <table className="w-full text-xs">
             <thead><tr className="border-b bg-muted/20 text-muted-foreground"><th className="text-start px-3 py-2">Framework</th><th className="text-start px-3 py-2">Control</th><th className="text-start px-3 py-2">Status</th></tr></thead>
             <tbody>
-              {(complianceData?.items || results.compliance || []).map((c:any,i:number)=> (
+              {(Array.isArray(complianceData) ? complianceData : []).map((c:any,i:number)=> (
                 <tr key={i} className="border-b">
                   <td className="px-3 py-2 font-mono">{c.framework}</td>
                   <td className="px-3 py-2">{c.control}</td>
@@ -312,7 +287,7 @@ export const ValidationResults = () => {
               ))}
             </tbody>
           </table>
-          {!(complianceData?.items || results.compliance || []).length && <div className="p-6 text-center text-sm text-muted-foreground">No compliance mappings returned by the validation API.</div>}
+          {!(Array.isArray(complianceData) ? complianceData : []).length && <div className="p-6 text-center text-sm text-muted-foreground">No compliance mappings returned by the validation API.</div>}
         </div>
       )}
 
@@ -321,7 +296,7 @@ export const ValidationResults = () => {
           <div className="flex-1 bg-black/40" onClick={()=>setSelectedFinding(null)} />
           <div className="w-full max-w-xl bg-card border-l overflow-auto p-5 space-y-4">
             <div className="flex justify-between items-start">
-              <div><span className={cn('px-2 py-0.5 rounded text-white text-xs', sevColor[selectedFinding.severity] || 'bg-muted')}>{selectedFinding.severity}</span><h2 className="font-semibold mt-2">{selectedFinding.title}</h2><div className="text-xs text-muted-foreground">{selectedFinding.category} • {selectedFinding.cwe} • CVSS {selectedFinding.cvss} • Confidence {selectedFinding.confidence}%</div></div>
+              <div><span className={cn('px-2 py-0.5 rounded text-white text-xs', sevColor[selectedFinding.severity] || 'bg-muted')}>{selectedFinding.severity}</span><h2 className="font-semibold mt-2">{selectedFinding.title}</h2><div className="text-xs text-muted-foreground">{selectedFinding.category} • {selectedFinding.cwe} • CVSS {selectedFinding.cvss} • Confidence {selectedFinding.confidence || 'unavailable'}</div></div>
               <button onClick={()=>setSelectedFinding(null)} className="p-1 rounded hover:bg-muted">×</button>
             </div>
             <div className="text-xs space-y-2">
@@ -345,21 +320,21 @@ const EvidenceMonacoViewer = ({ evidences }: { evidences: any[] }) => {
   const ev = evidences[selected]
   const [viewMode, setViewMode] = useState<'pretty'|'raw'>('pretty')
   if (!ev) return <div className="text-xs text-muted-foreground">No evidence returned by the validation API.</div>
-  const content = viewMode==='raw' ? JSON.stringify(ev, null, 2) : JSON.stringify(ev.data, null, 2)
-  const lang = ev.type==='request' || ev.type==='response' ? 'json' : 'json'
+  const content = viewMode==='raw' ? JSON.stringify(ev, null, 2) : JSON.stringify(ev.metadata ?? {}, null, 2)
+  const lang = 'json'
   return (
     <div className="grid md:grid-cols-3 gap-3">
       <div className="border rounded-lg overflow-hidden md:col-span-1 max-h-[420px] overflow-auto">
         {evidences.slice(0,30).map((e:any,i:number)=> (
           <button key={e.id} onClick={()=>setSelected(i)} className={cn('w-full text-start px-3 py-2 border-b text-xs flex justify-between items-center', i===selected ? 'bg-primary/10 border-primary/20' : 'hover:bg-muted/50')}>
             <span className="font-mono truncate">{e.id}</span>
-            <span className="text-[11px] px-1.5 py-0.5 rounded bg-muted capitalize">{e.type}</span>
+            <span className="text-[11px] px-1.5 py-0.5 rounded bg-muted capitalize">{e.evidence_type}</span>
           </button>
         ))}
       </div>
       <div className="md:col-span-2 border rounded-lg overflow-hidden">
         <div className="px-3 py-2 border-b bg-muted/30 flex items-center justify-between">
-          <span className="text-xs font-mono font-medium flex items-center gap-1"><Braces className="h-3 w-3" />{ev.id} • {ev.engine} • {ev.type}</span>
+          <span className="text-xs font-mono font-medium flex items-center gap-1"><Braces className="h-3 w-3" />{ev.id} • {ev.source} • {ev.evidence_type}</span>
           <div className="flex gap-1">
             <button onClick={()=>setViewMode('pretty')} className={cn('px-2 py-1 rounded text-[11px] border', viewMode==='pretty' ? 'bg-primary text-primary-foreground' : 'bg-card')}>Data</button>
             <button onClick={()=>setViewMode('raw')} className={cn('px-2 py-1 rounded text-[11px] border', viewMode==='raw' ? 'bg-primary text-primary-foreground' : 'bg-card')}>Raw</button>

@@ -13,7 +13,7 @@ const PAGE_PERMISSIONS: Record<string, string> = {
   '/validations':'scan.read', '/vulnerabilities':'vulnerability.read',
   '/evidence':'scan.read', '/reports':'report.read',
   '/compliance':'compliance.read', '/assurance':'scan.read',
-  '/wstg':'scan.read', '/posture':'scan.read',
+  '/wstg':'scan.read', '/posture':'scan.read', '/executive':'scan.read',
   '/digital-twin':'digital_twin.read', '/knowledge':'knowledge.read',
   '/security-events':'security_event.read', '/users':'user.read',
   '/keys':'api_key.manage', '/audit':'audit.read',
@@ -40,6 +40,9 @@ export const canAccessRoute = (path: string, role?: UserRole | null, permissions
     && role === 'security_manager' && permissions?.includes('user.read') === true
   const roleAllowed = !matching || matching.roles.includes('all') || matching.roles.includes(role) || delegatedAccountReader
   if (!roleAllowed) return false
+  // The executive workspace is opt-in for every employee, including admins.
+  // Only the server-verified company owner bypass above can open it without a grant.
+  if (matching?.href === '/executive' && !enabledPages?.includes('/executive')) return false
   // Effective permissions never enlarge the configured UI page allowlist.
   if (enabledPages != null && path !== '/' && path !== '/dashboard') {
     const page = matching?.href

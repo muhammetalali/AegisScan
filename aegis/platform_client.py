@@ -47,14 +47,20 @@ class PlatformClient:
         except json.JSONDecodeError as exc:
             raise PlatformClientError(f'{method} {path} returned non-JSON content') from exc
 
-    def login(self, email: str, password: str) -> None:
+    def _refresh_csrf(self) -> None:
         csrf = self.request('GET', '/api/v1/auth/csrf/')
         self.csrf_token = str(csrf.get('csrfToken') or '') if isinstance(csrf, dict) else ''
         if not self.csrf_token:
             raise PlatformClientError('Platform did not issue a CSRF token')
+
+    def login(self, email: str, password: str) -> None:
+        self._refresh_csrf()
         result = self.request('POST', '/api/v1/auth/login/', {'email': email, 'password': password})
         if not isinstance(result, dict):
             raise PlatformClientError('Login returned an invalid response contract')
+        # Login may rotate the double-submit token. Cookie-authenticated
+        # mutations must use the post-login value, not the pre-login token.
+        self._refresh_csrf()
 
     def authenticated_status(self, email: str, password: str) -> dict:
         ready = self.request('GET', '/ready')

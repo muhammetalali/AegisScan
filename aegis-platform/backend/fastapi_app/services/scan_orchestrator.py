@@ -13,6 +13,7 @@ from ..services.enterprise_gap_closure import checkpoint_scan
 from ..services.authorization_guard import require_bound_scan_authorization
 from ..services.scan_state_machine import prepare_restart, transition_scan
 from ..services.capability_registry import CAPABILITIES
+from ..services.database_concurrency import update_with_sqlite_lock_retry
 
 # Bind the four real, registered specialized scan engines to their existing
 # Celery tasks.  The manual scan router imports this mapping rather than
@@ -130,20 +131,34 @@ class ScanOrchestrator:
         if self.engine_status.get(engine_name) != 'active':
             return {'status': 'error', 'message': f'Engine is not active: {engine_name}'}
 
-        scan.status = Scan.Status.QUEUED
-        scan.progress = 0
-        scan.current_phase = 'queued'
-        scan.current_engine = engine_name
-        scan.initiated_by_id = user_id
-        scan.started_at = None
-        scan.completed_at = None
-        scan.error_message = ''
-        scan.save(update_fields=['status', 'progress', 'current_phase', 'current_engine', 'initiated_by', 'started_at', 'completed_at', 'error_message', 'updated_at'])
+        # Claim the pending row with one conditional write. Concurrent start
+        # requests can both pass the reads above, but only one may publish the
+        # Celery task. The unchanged predicate is the atomic arbiter on both
+        # databases; SQLite lock retries do not pretend it supports row locks.
+        pending = Scan.objects.filter(pk=scan.pk, status=Scan.Status.PENDING)
+        claimed = update_with_sqlite_lock_retry(
+            pending,
+            status=Scan.Status.QUEUED,
+            progress=0,
+            current_phase='queued',
+            current_engine=engine_name,
+            initiated_by_id=user_id,
+            started_at=None,
+            completed_at=None,
+            error_message='',
+            updated_at=datetime.now(timezone.utc),
+        )
+        if not claimed:
+            return {'status': 'error', 'message': 'Scan is not pending; use the restart endpoint for terminal scans'}
+        scan.refresh_from_db()
         checkpoint_scan(scan, state=Scan.Status.QUEUED, metadata={'actor_id': str(user_id), 'engine': engine_name})
 
         queued_task = task.delay(str(scan.id))
-        scan.celery_task_id = queued_task.id
-        scan.save(update_fields=['celery_task_id', 'updated_at'])
+        update_with_sqlite_lock_retry(
+            Scan.objects.filter(pk=scan.pk),
+            celery_task_id=queued_task.id,
+            updated_at=datetime.now(timezone.utc),
+        )
         return {'status': 'started', 'scan_id': str(scan.id), 'task_id': queued_task.id, 'engine': engine_name}
 
     async def start_scan(self, scan_id: str, user: Dict) -> Dict:

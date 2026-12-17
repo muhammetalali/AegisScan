@@ -20,6 +20,7 @@ export const SecurityAssuranceCommandCenterPage = () => {
       const controls = Array.isArray(response) ? response : response?.items ?? response?.results ?? []
       return controls.map((item: any, index: number) => ({
         id: String(item.id ?? `${item.framework ?? 'framework'}-${item.control ?? index}`),
+        validationId: String(validationId),
         control: String(item.control ?? item.name ?? 'Unnamed control'),
         framework: String(item.framework ?? 'Unknown framework'),
         status: normalizeStatus(item.status),

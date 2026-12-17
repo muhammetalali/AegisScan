@@ -33,7 +33,11 @@ def valid_model():
         'postgres': {'environment': {'POSTGRES_PASSWORD': 'non-default-secret'}, 'networks': {'default': {}, 'backup_db': {}}},
         'redis': {}, 'frontend': {},
         'django': hardened_service(volumes=[{'type':'volume','source':'media_data'}]),
-        'fastapi': hardened_service(environment={'AEGIS_SCAN_SCOPE_MODE':'asset-authorization','AUTHORIZED_SCAN_TARGETS':'security.example'}),
+        'fastapi': hardened_service(environment={
+            'AEGIS_SCAN_SCOPE_MODE':'asset-authorization',
+            'AEGIS_ASSESSMENT_LAUNCHER_MODE':'asset-authorization',
+            'AUTHORIZED_SCAN_TARGETS':'security.example',
+        }),
         'celery_worker': hardened_service(
             environment={'AEGIS_SCAN_SCOPE_MODE':'asset-authorization','AUTHORIZED_SCAN_TARGETS':'security.example'},
             command='celery -A fastapi_app.celery_app worker -Q default',
@@ -118,6 +122,23 @@ def test_rejects_missing_asset_authorization_scope_mode():
     model['services']['scanner_worker']['environment']['AEGIS_SCAN_SCOPE_MODE'] = ''
     failures = MODULE.validate(model)
     assert any('current immutable AssetAuthorization decisions' in item for item in failures)
+
+
+def test_rejects_missing_lab_or_arbitrary_assessment_launcher_modes():
+    for mode in ('', 'single-operator-lab', 'anything-goes', 'existing-governed-decision'):
+        model = valid_model()
+        model['services']['fastapi']['environment']['AEGIS_ASSESSMENT_LAUNCHER_MODE'] = mode
+        failures = MODULE.validate(model)
+        assert any('governed/explicit asset authorization' in item for item in failures), (mode, failures)
+
+
+def test_production_compose_pins_governed_launcher_and_disables_single_label_targets():
+    compose = (
+        Path(__file__).parents[1] / 'aegis-platform/docker-compose.prod.yml'
+    ).read_text(encoding='utf-8')
+    assert 'AEGIS_ASSESSMENT_LAUNCHER_MODE:-asset-authorization' in compose
+    assert 'AEGIS_ASSESSMENT_LAUNCHER_MODE:-single-operator-lab' not in compose
+    assert 'ALLOW_SINGLE_LABEL_SCAN_TARGETS: "0"' in compose
 
 
 def test_accepts_kali_recon_digest_qualified_image_bound_to_expected_digest():

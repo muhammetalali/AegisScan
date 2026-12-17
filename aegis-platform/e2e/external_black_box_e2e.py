@@ -212,7 +212,7 @@ def prove_api_key_consumer(actor:requests.Session,project_id:str,unique:str)->No
    'One-run API key rotation',{201},json={},headers=headers,timeout=20)
   new_id=rotated.get('id') if isinstance(rotated,dict) else None
   new_material=rotated.get('key') if isinstance(rotated,dict) else None
-  if not new_id or not isinstance(new_material,str) or new_material==old_material:
+  if not new_id or not isinstance(new_material,str) or not new_material.startswith('aegis_') or new_material==old_material:
    raise RuntimeError('API key rotation lacked a distinct replacement')
   ids.append(str(new_id))
   http(isolated,'GET',f'{DJANGO_URL}/projects/','Old key rejected after rotation',{401},timeout=20)
@@ -281,6 +281,7 @@ def main()->int:
  csrf_token=csrf(session); headers['X-CSRFToken']=csrf_token
  if CAPACITY_MODE: print('CAPACITY_ACTOR_AUTH=PREPROVISIONED_JWT')
  else: http(session,'POST',f'{DJANGO_URL}/auth/login/','Login',{200},json={'email':email,'password':password},headers=headers,timeout=20)
+ session.headers.update(headers)
  project_id=resolve_e2e_project(session,headers,unique)
  if API_KEY_ACCEPTANCE:prove_api_key_consumer(session,str(project_id),unique)
  reports_data=http(session,'GET',f'{API_V1}/reports/','Authenticated report listing',{200},params={'project_id':project_id,'limit':100},timeout=20); collection(reports_data,'Authenticated report listing'); print('REPORT_LISTING=PASS')
@@ -319,10 +320,12 @@ def main()->int:
  approver_token=csrf(approver); approver_headers={'X-CSRFToken':approver_token,'Referer':f'{BASE_URL}/'}
  if CAPACITY_MODE: print('CAPACITY_APPROVER_AUTH=PREPROVISIONED_JWT')
  else: http(approver,'POST',f'{DJANGO_URL}/auth/login/','Governance approver login',{200},json={'email':approver_email,'password':approver_password},headers=approver_headers,timeout=20)
+ approver_token=csrf(approver); approver_headers['X-CSRFToken']=approver_token; approver.headers.update(approver_headers)
  if not CAPACITY_MODE:
   if launcher_scope_mode=='asset-authorization' and launcher_request is not None:
    launcher_authorization_execution=http(approver,'POST',f'{API_V1}/assurance/governance/actions/execute','Execute governed Assessment Launcher URL authorization',{200},json={'action_id':'asset.authorization.approve','project_id':project_id,'entity_type':'asset','entity_id':launcher_asset_id,'expected_version':launcher_request['expected_version'],'idempotency_key':f'e2e-launcher-url-authorization-{unique}','request_id':launcher_request['request_id'],'parameters':launcher_request['parameters']},timeout=20)
-   launcher_authorization_result=launcher_authorization_execution.get('result') if isinstance(launcher_authorization_execution,dict) else None; launcher_authorization_decision_id=launcher_authorization_result.get('authorization_decision_id') if isinstance(launcher_authorization_result,dict) else None
+   launcher_authorization_result=launcher_authorization_execution.get('result') if isinstance(launcher_authorization_execution,dict) else None
+   launcher_authorization_decision_id=launcher_authorization_result.get('authorization_decision_id') if isinstance(launcher_authorization_result,dict) else None
    if not launcher_authorization_decision_id or launcher_authorization_execution.get('request_id')!=launcher_request['request_id']:raise RuntimeError(f'Assessment Launcher URL authorization did not preserve governed lineage: {launcher_authorization_execution!r}')
   launcher_ready=http(session,'POST',f'{API_V1}/assessment-launcher/prepare','Assessment Launcher URL authorized re-prepare',{201},json={'project_id':project_id,'mode':'url','target':launcher_target,'depth':'quick'},timeout=20)
   launcher_ready_asset=launcher_ready.get('asset') if isinstance(launcher_ready,dict) else None; launcher_ready_authorization=launcher_ready.get('authorization') if isinstance(launcher_ready,dict) else None; launcher_caps=launcher_ready.get('recommended_capabilities') if isinstance(launcher_ready,dict) else None

@@ -44,8 +44,8 @@ class EvidenceRepository:
     def get_by_hash(self, content_hash: str) -> Optional[Dict[str, Any]]:
         """استرجاع دليل بالبصمة (للتحقق من التكرار)."""
         rows = self._dm.execute_query(
-            "SELECT * FROM evidences WHERE content_hash = ? LIMIT 1",
-            (content_hash,),
+            "SELECT * FROM evidences WHERE content_hash = ? OR legacy_content_hash = ? LIMIT 1",
+            (content_hash, content_hash),
         )
         return rows[0] if rows else None
 

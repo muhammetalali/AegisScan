@@ -7,6 +7,7 @@ from django.db.models import Q
 from fastapi import APIRouter, Depends, HTTPException
 
 from ..core.dependencies import get_current_user
+from .validations import _visible_validation_runs
 from ..services.assurance_correlation import correlate_all, correlate_validation
 from ..services.assurance_graph_aggregator import build_assurance_graph
 from ..services.graph_intelligence import analyze_graph
@@ -20,7 +21,7 @@ router = APIRouter()
 @sync_to_async
 def _load_validations(user_id: str) -> dict[str, dict[str, Any]]:
     rows = list(
-        ValidationRun.objects.filter(user_id=user_id)
+        _visible_validation_runs(user_id)
         .select_related('finding__scan', 'finding__project', 'authorization_decision__asset__project')
         .order_by('-created_at')
     )
@@ -78,7 +79,7 @@ def _load_validations(user_id: str) -> dict[str, dict[str, Any]]:
 
 @sync_to_async
 def _load_validation(validation_id: str, user_id: str):
-    item = ValidationRun.objects.filter(id=validation_id, user_id=user_id).select_related('finding__scan', 'finding__project').first()
+    item = _visible_validation_runs(user_id).filter(id=validation_id).select_related('finding__scan', 'finding__project').first()
     return item
 
 
@@ -86,6 +87,18 @@ def _build(validations: dict[str, dict[str, Any]], correlations: dict[str, Any] 
     graph = analyze_graph(build_assurance_graph(validations, correlations))
     graph['triage'] = triage_graph(graph)
     return graph
+
+
+def _engine_state(validation: ValidationRun) -> dict[str, dict[str, int]]:
+    if not validation.finding_id or not validation.finding or not validation.finding.scan_id:
+        return {}
+    return {
+        execution.engine.name: {
+            'findings': int(execution.findings_found or 0),
+            'evidence': int(execution.evidences_collected or 0),
+        }
+        for execution in validation.finding.scan.engine_executions.select_related('engine').all()
+    }
 
 
 async def require_user(user=Depends(get_current_user)):
@@ -111,12 +124,13 @@ async def assurance_graph_validation(validation_id: str, user=Depends(require_us
             .order_by('-created_at', '-id').first()
         )()
     risk_components = risk_snapshot.components if risk_snapshot and isinstance(risk_snapshot.components, dict) else {}
+    engines_state = await sync_to_async(_engine_state)(validation)
     item = {
         str(validation.id): {
             'status': validation.status,
             'progress': int(validation.progress or 0),
             'engines': [str(engine).lower() for engine in (validation.engines or [])],
-            'engines_state': {},
+            'engines_state': engines_state,
             'target_type': validation.target_type,
             'target_value': validation.target_value,
             'scope': validation.scope,
@@ -137,14 +151,6 @@ async def assurance_graph_validation(validation_id: str, user=Depends(require_us
             } if risk_snapshot else None,
         }
     }
-    if validation.finding_id and validation.finding and validation.finding.scan_id:
-        item[str(validation.id)]['engines_state'] = {
-            execution.engine.name: {
-                'findings': int(execution.findings_found or 0),
-                'evidence': int(execution.evidences_collected or 0),
-            }
-            for execution in validation.finding.scan.engine_executions.select_related('engine').all()
-        }
     correlation = correlate_validation(validation_id, item[str(validation.id)])
     return _build(item, {'items': correlation.get('conflicts', [])})
 

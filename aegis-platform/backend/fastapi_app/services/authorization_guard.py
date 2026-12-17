@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import ipaddress
 from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import urlsplit
 
 from django.db import transaction
 
@@ -51,6 +53,39 @@ def _requested_scan_target(scan: Scan) -> str:
         or config.get('repo_url')
         or config.get('path')
     )
+
+
+def _remote_code_repository(scan: Scan, asset: Asset, authorized_target: str) -> tuple[bool, str]:
+    """Return whether CODE execution clones the exact authorized HTTPS target."""
+    if scan.scan_type != Scan.Type.CODE:
+        return False, ''
+    repo_url = (asset.configuration or {}).get('repo_url')
+    if not repo_url:
+        return False, ''
+    if not isinstance(repo_url, str) or not repo_url.strip():
+        return False, 'Execution blocked: code repository configuration is invalid.'
+    repo_url = repo_url.strip()
+    if authorized_target != repo_url or asset_target(asset) != repo_url:
+        return False, 'Execution blocked: code repository does not match the bound authorization target.'
+    try:
+        parsed = urlsplit(repo_url)
+        parsed.port
+    except ValueError:
+        return False, 'Execution blocked: code repository URL is invalid.'
+    if parsed.scheme.lower() != 'https' or not parsed.hostname:
+        return False, 'Execution blocked: code repository checkout requires an HTTPS destination.'
+    if parsed.username is not None or parsed.password is not None:
+        return False, 'Execution blocked: code repository credentials in URLs are not supported.'
+    try:
+        address = ipaddress.ip_address(parsed.hostname)
+    except ValueError:
+        address = None
+    ipv4_mapped = getattr(address, 'ipv4_mapped', None) if address is not None else None
+    if ipv4_mapped is not None:
+        address = ipv4_mapped
+    if address is not None and (address.is_loopback or address.is_unspecified):
+        return False, 'Execution blocked: code repository cannot target loopback or an unspecified address.'
+    return True, ''
 
 
 def _require_worker_egress(
@@ -105,8 +140,11 @@ def require_bound_scan_authorization(scan_id: str) -> tuple[Scan | None, str, As
             return None, 'Execution blocked: asset target no longer matches the bound authorization decision.', None
         if requested_target and requested_target != authorized_target:
             return None, 'Execution blocked: scan target no longer matches the bound authorization decision.', None
-        needs_egress_check = scan.scan_type in _NETWORK_SCAN_TYPES
-        is_url_scan = scan.scan_type == Scan.Type.URL
+        remote_code, reason = _remote_code_repository(scan, asset, authorized_target)
+        if reason:
+            return None, reason, None
+        needs_egress_check = scan.scan_type in _NETWORK_SCAN_TYPES or remote_code
+        is_url_scan = scan.scan_type == Scan.Type.URL or remote_code
         resolved = (asset.configuration or {}).get('resolved_ips') or []
         approved_addresses = tuple(str(item) for item in resolved if isinstance(item, str))
 
@@ -186,9 +224,12 @@ def revalidate_bound_authorization(scan: Scan, decision: AssetAuthorization) -> 
             return False, 'Execution blocked: authorization is no longer valid before evidence persistence.'
         if asset_target(asset) != decision.target_snapshot:
             return False, 'Execution blocked: asset target changed before evidence persistence.'
-        needs_egress_check = scan.scan_type in _NETWORK_SCAN_TYPES
-        is_url_scan = scan.scan_type == Scan.Type.URL
         target = decision.target_snapshot
+        remote_code, reason = _remote_code_repository(scan, asset, target)
+        if reason:
+            return False, reason
+        needs_egress_check = scan.scan_type in _NETWORK_SCAN_TYPES or remote_code
+        is_url_scan = scan.scan_type == Scan.Type.URL or remote_code
         resolved = (asset.configuration or {}).get('resolved_ips') or []
         approved_addresses = tuple(str(item) for item in resolved if isinstance(item, str))
 

@@ -12,8 +12,8 @@ from django_project.evidence.models import Evidence
 from django_project.projects.models import Project
 from django_project.scans.models import Scan, ScanEngineExecution
 from django_project.users.models import User
-from fastapi_app.services import scope_authorization
-from fastapi_app.services.authorization_guard import require_bound_scan_authorization
+from fastapi_app.services import authorization_guard, scope_authorization
+from fastapi_app.services.authorization_guard import require_bound_scan_authorization, revalidate_bound_authorization
 from fastapi_app.tasks import advanced_scans, security_scan
 
 
@@ -182,3 +182,131 @@ def test_bound_asset_authorization_supplies_dynamic_exact_private_ip_scope(monke
     assert target == '10.10.20.30'
     assert bound_decision is not None
     assert bound_decision.id == decision.id
+
+
+def _create_code_scan(target_value: str, *, remote: bool = True):
+    user = User.objects.create_user(
+        email='guard-code-repository@example.invalid',
+        password='Strong-Test-Password-123!',
+    )
+    project = Project.objects.create(name='Guard Code Repository', slug='guard-code-repository', owner=user)
+    asset = Asset.objects.create(
+        project=project,
+        owner=user,
+        name='Approved repository',
+        slug='approved-repository',
+        type=Asset.Type.SOURCE_CODE,
+        configuration={'repo_url': target_value} if remote else {'path': target_value},
+    )
+    decision = AssetAuthorization.objects.create(
+        asset=asset,
+        actor=user,
+        authorized=True,
+        target_snapshot=target_value,
+        reason='governed code repository grant',
+    )
+    scan = Scan.objects.create(
+        project=project,
+        name='Repository analysis',
+        scan_type=Scan.Type.CODE,
+        asset=asset,
+        authorization_decision=decision,
+        engines=['semgrep'],
+        config={'repo_url': target_value} if remote else {'path': target_value},
+        initiated_by=user,
+        status=Scan.Status.QUEUED,
+    )
+    return scan, decision
+
+
+@pytest.mark.django_db
+def test_code_repository_uses_bound_snapshot_dns_and_dynamic_egress(monkeypatch):
+    repo_url = 'https://repo.example.test/org/repo.git'
+    scan, decision = _create_code_scan(repo_url)
+    monkeypatch.setattr(
+        scope_authorization.socket,
+        'getaddrinfo',
+        lambda *_args, **_kwargs: [_dns_answer('93.184.216.34')],
+    )
+    egress = Mock()
+    monkeypatch.setattr(authorization_guard, 'authorize_dynamic_egress', egress)
+
+    bound_scan, target, bound_decision = require_bound_scan_authorization(str(scan.id))
+
+    assert bound_scan is not None and bound_scan.id == scan.id
+    assert target == repo_url
+    assert bound_decision is not None and bound_decision.id == decision.id
+    assert bound_decision.target_snapshot == repo_url
+    egress.assert_called_once_with(('93.184.216.34',))
+
+    ok, reason = revalidate_bound_authorization(scan, decision)
+    assert ok is True and reason == ''
+    assert egress.call_count == 2
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ('repo_url', 'resolved_address', 'expected_reason'),
+    (
+        ('https://127.0.0.1/org/repo.git', None, 'loopback'),
+        ('https://repo.example.test/org/repo.git', '10.20.30.40', 'non-global destination'),
+    ),
+)
+def test_code_repository_rejects_loopback_and_unapproved_private_destinations(
+    monkeypatch, repo_url, resolved_address, expected_reason
+):
+    monkeypatch.delenv('AUTHORIZED_SCAN_TARGETS', raising=False)
+    monkeypatch.delenv('AEGIS_LAB_NETWORK_CIDRS', raising=False)
+    scan, _decision = _create_code_scan(repo_url)
+    dns = Mock(return_value=[_dns_answer(resolved_address)] if resolved_address else [])
+    monkeypatch.setattr(scope_authorization.socket, 'getaddrinfo', dns)
+    egress = Mock()
+    monkeypatch.setattr(authorization_guard, 'authorize_dynamic_egress', egress)
+
+    bound_scan, reason, bound_decision = require_bound_scan_authorization(str(scan.id))
+
+    assert bound_scan is None
+    assert bound_decision is None
+    assert expected_reason in reason
+    egress.assert_not_called()
+    if resolved_address is None:
+        dns.assert_not_called()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    'repo_url',
+    (
+        'http://repo.example.test/org/repo.git',
+        'ssh://git@repo.example.test/org/repo.git',
+        'git@repo.example.test:org/repo.git',
+    ),
+)
+def test_code_repository_rejects_insecure_schemes_before_dns_or_egress(monkeypatch, repo_url):
+    scan, _decision = _create_code_scan(repo_url)
+    dns = Mock()
+    monkeypatch.setattr(scope_authorization.socket, 'getaddrinfo', dns)
+    egress = Mock()
+    monkeypatch.setattr(authorization_guard, 'authorize_dynamic_egress', egress)
+
+    bound_scan, reason, bound_decision = require_bound_scan_authorization(str(scan.id))
+
+    assert bound_scan is None
+    assert bound_decision is None
+    assert 'requires an HTTPS destination' in reason
+    dns.assert_not_called()
+    egress.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_local_code_source_keeps_snapshot_checks_without_network_egress(monkeypatch):
+    scan, decision = _create_code_scan('/tmp/approved-source', remote=False)
+    egress = Mock()
+    monkeypatch.setattr(authorization_guard, '_require_worker_egress', egress)
+
+    bound_scan, target, bound_decision = require_bound_scan_authorization(str(scan.id))
+
+    assert bound_scan is not None and bound_scan.id == scan.id
+    assert target == '/tmp/approved-source'
+    assert bound_decision is not None and bound_decision.id == decision.id
+    egress.assert_not_called()

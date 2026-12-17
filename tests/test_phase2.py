@@ -1,11 +1,13 @@
 """اختبارات المرحلة 2 — البنية التحتية الجديدة (Protocols, Repositories, Registry)."""
 
+import sqlite3
+
 import pytest
 
 from aegis.core.data_manager import DataManager
 from aegis.core.repositories import EvidenceRepository, FindingRepository, ScanRepository
 from aegis.core.capability_registry import CapabilityRegistry, EngineCapability, EngineType
-from aegis.models.evidence import Evidence, EvidenceCategory, EvidenceType
+from aegis.models.evidence import Evidence, EvidenceCategory, EvidenceType, hash_evidence_content, hash_evidence_legacy
 from aegis.models.finding import Finding, Severity
 
 
@@ -42,6 +44,71 @@ def test_evidence_repository_by_hash():
     assert found is not None
     assert found["id"] == ev["id"]
     dm.close()
+
+
+def test_original_schema_opens_before_legacy_hash_index_is_created(tmp_path):
+    path = tmp_path / "original-schema.sqlite3"
+    conn = sqlite3.connect(path)
+    conn.executescript("""
+    CREATE TABLE evidences (
+        id TEXT PRIMARY KEY,
+        scan_id TEXT NOT NULL,
+        source_tool TEXT NOT NULL,
+        evidence_type TEXT NOT NULL,
+        category TEXT DEFAULT 'unknown',
+        description TEXT NOT NULL,
+        location TEXT,
+        raw_data TEXT,
+        confidence_weight REAL DEFAULT 0.5,
+        context TEXT DEFAULT '{}',
+        content_hash TEXT,
+        timestamp TIMESTAMP
+    );
+    CREATE INDEX idx_evidences_hash ON evidences(content_hash);
+    """)
+    conn.close()
+
+    dm = DataManager(str(path))
+    columns = {row[1] for row in dm._conn.execute("PRAGMA table_info(evidences)")}
+    assert "legacy_content_hash" in columns
+    dm.execute_query("SELECT content_hash, legacy_content_hash FROM evidences")
+    dm.close()
+
+
+def test_legacy_evidence_hash_migrates_with_backwards_lookup(tmp_path):
+    from aegis.engines.operational.correlation import CorrelationEngine
+
+    path = tmp_path / "legacy-evidence.sqlite3"
+    dm = DataManager(str(path))
+    ev = _make_ev()
+    ev["raw_data"] = "persisted raw evidence"
+    legacy_hash = hash_evidence_legacy(ev["source_tool"], ev["evidence_type"], ev["location"], ev["description"])
+    dm.execute_write(
+        """INSERT INTO evidences
+        (id, scan_id, source_tool, evidence_type, category, description, location,
+         raw_data, confidence_weight, context, content_hash, timestamp)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (ev["id"], ev["scan_id"], ev["source_tool"], ev["evidence_type"], ev["category"],
+         ev["description"], ev["location"], ev["raw_data"], ev["confidence_weight"], "{}", legacy_hash, ev["timestamp"]),
+    )
+    dm.close()
+
+    migrated = DataManager(str(path))
+    repo = EvidenceRepository(migrated)
+    canonical_hash = hash_evidence_content(ev["source_tool"], ev["evidence_type"], ev["location"], ev["description"], ev["raw_data"])
+    by_new_hash = repo.get_by_hash(canonical_hash)
+    by_legacy_hash = repo.get_by_hash(legacy_hash)
+    assert by_new_hash is not None and by_new_hash["id"] == ev["id"]
+    assert by_legacy_hash is not None and by_legacy_hash["id"] == ev["id"]
+    assert by_new_hash["content_hash"] == canonical_hash
+    assert by_new_hash["legacy_content_hash"] == legacy_hash
+
+    current = dict(by_new_hash)
+    legacy = dict(by_new_hash, content_hash=legacy_hash, legacy_content_hash=None)
+    assert len(CorrelationEngine._deduplicate([legacy, current])) == 1
+    changed = dict(current, id="ev_changed", raw_data="different raw evidence")
+    assert len(CorrelationEngine._deduplicate([current, changed])) == 2
+    migrated.close()
 
 
 def test_finding_repository_save_and_get():

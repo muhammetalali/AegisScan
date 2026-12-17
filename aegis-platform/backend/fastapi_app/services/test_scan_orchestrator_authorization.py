@@ -243,3 +243,44 @@ def test_cancel_and_restart_require_their_existing_permissions(pending_scan, mon
     user.save(update_fields=['granted_permissions'])
     restarted = state_machine.prepare_restart(scan_id=str(scan.pk), user_id=str(user.pk))
     assert restarted['status'] == 'restart_ready'
+
+
+def test_concurrent_pending_scan_activation_dispatches_once(pending_scan, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from types import SimpleNamespace
+
+    from django.db import connections
+
+    user, _asset, grant, scan = pending_scan
+    both_validated = Barrier(2)
+    published = []
+
+    def validated(scan_id):
+        both_validated.wait(timeout=10)
+        current = Scan.objects.get(pk=scan_id)
+        return current, 'aegis-scan-target', grant
+
+    def publish(scan_id):
+        published.append(scan_id)
+        return SimpleNamespace(id=f'atomic-start-{scan_id}')
+
+    monkeypatch.setattr(module, 'require_bound_scan_authorization', validated)
+    monkeypatch.setattr(module, 'checkpoint_scan', lambda *args, **kwargs: None)
+    monkeypatch.setattr(module.run_nmap_scan, 'delay', publish)
+
+    def activate_in_worker():
+        try:
+            return activate(scan, user)
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = [future.result(timeout=20) for future in [
+            pool.submit(activate_in_worker), pool.submit(activate_in_worker),
+        ]]
+
+    assert sorted(result['status'] for result in results) == ['error', 'started']
+    assert published == [str(scan.pk)]
+    scan.refresh_from_db()
+    assert scan.status == Scan.Status.QUEUED
