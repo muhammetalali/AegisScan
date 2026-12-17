@@ -21,6 +21,7 @@ from fastapi_app.services.evidence_identity import evidence_id
 from fastapi_app.services.nmap_parser import parse_nmap_xml
 from fastapi_app.services.scanner_adapters import ScannerExecutionCancelled
 from fastapi_app.services.scanner_delivery import terminal_scan_delivery
+from fastapi_app.services.database_concurrency import update_with_sqlite_lock_retry
 from fastapi_app.services.scan_state_machine import runtime_state
 from fastapi_app.services.enterprise_gap_closure import checkpoint_scan
 from fastapi_app.services.tool_abstraction import ToolRequest, get_tool
@@ -60,6 +61,70 @@ def _completed_delivery(scan: Scan, engine: ScanEngine) -> dict[str, Any] | None
         return None
     result = execution.result_data if isinstance(execution.result_data, dict) else {}
     return {'status':scan.status,'scan_id':str(scan.id),'tool':engine.name,'target':result.get('target'),'finding_ids':result.get('finding_ids',[]),'redelivered':True}
+
+
+def _active_delivery(scan_id: str, engine_name: str) -> dict[str, Any]:
+    """Acknowledge a duplicate delivery without starting a second provider."""
+    status = Scan.objects.filter(pk=scan_id).values_list('status', flat=True).first()
+    return {
+        'status': status or Scan.Status.RUNNING,
+        'scan_id': scan_id,
+        'tool': engine_name,
+        'redelivered': True,
+        'already_running': True,
+    }
+
+
+def _claim_execution(scan: Scan, engine: ScanEngine) -> tuple[Scan, ScanEngineExecution] | None:
+    """Atomically claim a new execution or an explicitly retryable attempt.
+
+    The conditional UPDATE is the concurrency boundary on PostgreSQL. SQLite
+    uses the same predicate with bounded lock retries, without relying on
+    SELECT ... FOR UPDATE (which SQLite does not implement).
+    """
+    now = datetime.now(timezone.utc)
+    scan_values = {
+        'status': Scan.Status.RUNNING,
+        'started_at': now,
+        'current_phase': engine.name,
+        'current_engine': engine.name,
+        'progress': 10,
+        'error_message': '',
+        'updated_at': now,
+    }
+    pending = Scan.objects.filter(
+        pk=scan.pk,
+        status__in=(Scan.Status.PENDING, Scan.Status.QUEUED),
+    )
+    claimed = update_with_sqlite_lock_retry(pending, **scan_values)
+    if not claimed:
+        # A provider failure explicitly makes its attempt retryable. A plain
+        # RUNNING row is never claimable: it belongs to the active worker.
+        retryable = ScanEngineExecution.objects.filter(
+            scan_id=scan.pk,
+            engine=engine,
+            status=ScanEngineExecution.ExecutionStatus.PENDING,
+            result_data__retry_ready=True,
+        )
+        claimed = update_with_sqlite_lock_retry(
+            retryable,
+            status=ScanEngineExecution.ExecutionStatus.RUNNING,
+            updated_at=now,
+        )
+        if not claimed:
+            return None
+        update_with_sqlite_lock_retry(Scan.objects.filter(pk=scan.pk), **scan_values)
+    scan.refresh_from_db()
+    return scan, _start_execution(scan, engine)
+
+
+def _release_execution_for_retry(execution: ScanEngineExecution, message: str) -> None:
+    """Mark only a failed attempt as retryable; active deliveries stay excluded."""
+    result_data = execution.result_data if isinstance(execution.result_data, dict) else {}
+    execution.status = ScanEngineExecution.ExecutionStatus.PENDING
+    execution.error_message = message
+    execution.result_data = {**result_data, 'retry_ready': True}
+    execution.save(update_fields=['status', 'error_message', 'result_data', 'updated_at'])
 
 
 def _first_string(value: Any) -> str:
@@ -171,8 +236,11 @@ def run_nmap_scan(self,scan_id:str)->dict[str,Any]:
     engine=_ensure_engine('nmap','Nmap',ScanEngine.EngineCategory.RECON,300)
     completed=_completed_delivery(scan,engine)
     if completed: return completed
-    scan.status=Scan.Status.RUNNING; scan.started_at=datetime.now(timezone.utc); scan.current_phase='nmap'; scan.current_engine='nmap'; scan.progress=10; scan.error_message=''; scan.save(update_fields=['status','started_at','current_phase','current_engine','progress','error_message','updated_at']); checkpoint_scan(scan,state=Scan.Status.RUNNING,metadata={'phase':'nmap'})
-    execution=_start_execution(scan,engine); execution.result_data=authorization_snapshot(authorization); execution.save(update_fields=['result_data','updated_at'])
+    claimed=_claim_execution(scan,engine)
+    if claimed is None: return _active_delivery(scan_id,'nmap')
+    scan,execution=claimed
+    checkpoint_scan(scan,state=Scan.Status.RUNNING,metadata={'phase':'nmap'})
+    execution.result_data=authorization_snapshot(authorization); execution.save(update_fields=['result_data','updated_at'])
     try:
         started=scan.started_at
         timeout=120 if scan.depth==Scan.Depth.QUICK else 300
@@ -200,7 +268,9 @@ def run_nmap_scan(self,scan_id:str)->dict[str,Any]:
     except (ScannerExecutionCancelled, KaliNmapProviderCancelled) as exc:
         return _cancelled_scan(scan,execution,str(exc))
     except Exception as exc:
-        if self.request.retries < self.max_retries: raise self.retry(exc=exc)
+        if self.request.retries < self.max_retries:
+            _release_execution_for_retry(execution,str(exc))
+            raise self.retry(exc=exc)
         return _fail_scan(scan,execution,str(exc))
 
 
@@ -214,15 +284,10 @@ def run_nuclei_scan(self,scan_id:str)->dict[str,Any]:
     engine=_ensure_engine('nuclei','Nuclei',ScanEngine.EngineCategory.ANALYSIS,600)
     completed=_completed_delivery(scan,engine)
     if completed: return completed
-    scan.status=Scan.Status.RUNNING
-    scan.started_at=datetime.now(timezone.utc)
-    scan.current_phase='nuclei'
-    scan.current_engine='nuclei'
-    scan.progress=10
-    scan.error_message=''
-    scan.save(update_fields=['status','started_at','current_phase','current_engine','progress','error_message','updated_at'])
+    claimed=_claim_execution(scan,engine)
+    if claimed is None: return _active_delivery(scan_id,'nuclei')
+    scan,execution=claimed
     checkpoint_scan(scan,state=Scan.Status.RUNNING,metadata={'phase':'nuclei'})
-    execution=_start_execution(scan,engine)
     execution.result_data=authorization_snapshot(authorization)
     execution.save(update_fields=['result_data','updated_at'])
     try:
@@ -317,7 +382,9 @@ def run_nuclei_scan(self,scan_id:str)->dict[str,Any]:
     except (ScannerExecutionCancelled, KaliNucleiProviderCancelled) as exc:
         return _cancelled_scan(scan,execution,str(exc))
     except Exception as exc:
-        if self.request.retries < self.max_retries: raise self.retry(exc=exc)
+        if self.request.retries < self.max_retries:
+            _release_execution_for_retry(execution,str(exc))
+            raise self.retry(exc=exc)
         return _fail_scan(scan,execution,str(exc))
 
 

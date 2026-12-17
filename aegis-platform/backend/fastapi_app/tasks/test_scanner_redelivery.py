@@ -164,3 +164,82 @@ def test_terminal_redelivery_is_read_only_before_authorization_or_engine_executi
     assert ScanLog.objects.filter(scan=scan).count() == before['logs']
     assert Evidence.objects.filter(scan=scan).count() == before['evidence']
     assert Vulnerability.objects.filter(scan=scan).count() == before['findings']
+
+
+@pytest.mark.django_db(transaction=True)
+def test_concurrent_nmap_redelivery_has_one_atomic_execution_claim(monkeypatch):
+    """A duplicate delivered while the provider is blocked must not run it again."""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from django.db import connections
+
+    user = User.objects.create_user(
+        email='concurrent-redelivery@example.invalid',
+        password='Strong-Test-Password-123!',
+    )
+    project = Project.objects.create(
+        name='Concurrent redelivery', slug='concurrent-redelivery', owner=user,
+    )
+    asset = Asset.objects.create(
+        project=project, owner=user, name='Authorized target',
+        slug='concurrent-authorized-target', type=Asset.Type.IP_ADDRESS,
+        configuration={'host': 'aegis-scan-target'},
+    )
+    decision = AssetAuthorization.objects.create(
+        asset=asset, actor=user, authorized=True,
+        target_snapshot='aegis-scan-target', reason='concurrent claim test',
+    )
+    scan = Scan.objects.create(
+        project=project, name='Concurrent Nmap', scan_type=Scan.Type.IP,
+        depth=Scan.Depth.QUICK, asset=asset, authorization_decision=decision,
+        engines=['nmap'], config={'target': 'aegis-scan-target'},
+        initiated_by=user, status=Scan.Status.QUEUED,
+    )
+
+    provider_entered = Event()
+    release_provider = Event()
+
+    class BlockingNmap:
+        calls = 0
+
+        def run(self, request, timeout, state_getter=None):
+            self.calls += 1
+            provider_entered.set()
+            assert release_provider.wait(timeout=20), 'test did not release provider'
+            return ScanResult('nmap', request.target, 0, NMAP_XML, '')
+
+    stub = BlockingNmap()
+    monkeypatch.setenv('AUTHORIZED_SCAN_TARGETS', 'aegis-scan-target')
+    monkeypatch.setattr(
+        authorization_guard, '_require_worker_egress',
+        lambda target, **_kwargs: (target == 'aegis-scan-target', ''),
+    )
+    monkeypatch.setattr(nmap_execution_provider, 'get_tool', lambda name: stub)
+
+    def invoke():
+        try:
+            return security_scan.run_nmap_scan.run(str(scan.id))
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first_future = pool.submit(invoke)
+        assert provider_entered.wait(timeout=10), 'first worker did not reach provider'
+        duplicate_future = pool.submit(invoke)
+        duplicate = duplicate_future.result(timeout=10)
+        release_provider.set()
+        first = first_future.result(timeout=20)
+
+    assert first['status'] == Scan.Status.COMPLETED
+    assert duplicate['status'] == Scan.Status.RUNNING
+    assert duplicate['redelivered'] is True
+    assert duplicate['already_running'] is True
+    assert stub.calls == 1
+
+    completed = security_scan.run_nmap_scan.run(str(scan.id))
+    assert completed['status'] == Scan.Status.COMPLETED
+    assert completed['redelivered'] is True
+    assert stub.calls == 1
+    assert ScanEngineExecution.objects.filter(scan=scan).count() == 1
+    assert Evidence.objects.filter(scan=scan, source='nmap').count() == 1
