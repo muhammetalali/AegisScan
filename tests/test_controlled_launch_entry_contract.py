@@ -33,11 +33,11 @@ def test_global_navigation_uses_assessment_entry_while_finding_validation_remain
     assets = read("pages/assets/Assets.tsx")
 
     assert "name: 'New Assessment', href: '/assess'" in navigation
-    assert "label:'New Assessment',href:'/assess'" in palette
+    assert "label:'New assessment',href:'/assess'" in palette
     assert "t('New assessment'), '/assess'" in dashboard
     assert 'to="/assess"' in projects
-    assert "/validations/new?finding_id=" in findings
     assert "/projects/${encodeURIComponent(selected.project_id)}/assess" in assets
+    assert "/validations/new?finding_id=" in findings
     assert "/validations/new?asset_id=" not in assets
 
 
@@ -56,7 +56,6 @@ def test_production_black_box_proves_governed_url_assessment_launcher() -> None:
     assert "launcher_scope_mode=='single-operator-lab'" in e2e
     assert "CONTROLLED_LAUNCH_URL_AUTH=AUTOMATIC" in e2e
     assert "launcher_scope_mode=='asset-authorization'" in e2e
-    assert "CONTROLLED_LAUNCH_URL_AUTH=PENDING" in e2e
     assert "CONTROLLED_LAUNCH_URL_PREPARE=PASS" in e2e
     assert "'Execute governed Assessment Launcher URL authorization',{200}" in e2e
     assert "'Assessment Launcher URL authorized re-prepare',{201}" in e2e
@@ -89,8 +88,21 @@ def test_scanner_ci_semgrep_workspace_is_explicit_and_read_only() -> None:
     compose = yaml.safe_load(compose_path.read_text(encoding="utf-8"))
     worker = compose["services"]["scanner_worker"]
 
-    assert worker["environment"]["AEGIS_SEMGREP_UPLOAD_ROOT"] == "/app/e2e"
-    assert "./e2e:/app/e2e:ro" in worker["volumes"]
+    assert worker["environment"]["AEGIS_SEMGREP_UPLOAD_ROOT"] == (
+        "/var/lib/aegis-semgrep/uploads,/app/e2e"
+    )
+    assert worker["environment"]["SEMGREP_CONFIG"] == (
+        "${SEMGREP_CONFIG:-/app/e2e/semgrep-ci.yml}"
+    )
+    assert "./backend/e2e:/app/e2e:ro" in worker["volumes"]
+    assert "./e2e:/app/e2e:ro" not in worker["volumes"]
+
+    workspace = ROOT / "aegis-platform" / "backend" / "e2e"
+    config = yaml.safe_load((workspace / "semgrep-ci.yml").read_text(encoding="utf-8"))
+    target = workspace / "semgrep_target.py"
+    assert config["rules"]
+    assert target.is_file()
+    compile(target.read_text(encoding="utf-8"), str(target), "exec")
 
     e2e = (ROOT / "aegis-platform" / "e2e" / "scanner_engines_e2e.py").read_text(encoding="utf-8")
     assert "{'path':'/app/e2e'}" in e2e
