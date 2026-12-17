@@ -38,13 +38,13 @@ def authorize(s,approver,project_id,asset_id,marker):
  if not current or current.get('authorized') is not True or current.get('currently_valid') is not True: raise RuntimeError(f'{marker} authoritative authorization decision missing or invalid for {asset_id}: {history!r}')
  return decision_id
 def main()->int:
- s=requests.Session(); token=csrf(s); headers={'X-CSRFToken':token,'Referer':f'{BASE}/'}; req(s,'POST',f'{DJANGO}/auth/login/',{200},json={'email':EMAIL,'password':PASSWORD},headers=headers); token=csrf(s); headers['X-CSRFToken']=token
+ s=requests.Session(); token=csrf(s); headers={'X-CSRFToken':token,'Referer':f'{BASE}/'}; req(s,'POST',f'{DJANGO}/auth/login/',{200},json={'email':EMAIL,'password':PASSWORD},headers=headers); token=csrf(s); headers['X-CSRFToken']=token; s.headers.update(headers)
  project=req(s,'POST',f'{DJANGO}/projects/',{201},json={'name':f'Scanner Engine E2E {uuid.uuid4().hex[:10]}','description':'Authorized scanner engine black-box E2E','environment':'development'},headers=headers); pid=str(project['id'])
  binding=req(s,'POST',f'{API}/enterprise/projects/{pid}/tenant',{200},params={'organization_id':GOV_ORG_ID})
  if str(binding.get('organization_id') or '')!=GOV_ORG_ID: raise RuntimeError(f'Project tenant binding did not persist: {binding!r}')
  grant=req(s,'POST',f'{API}/assurance/governance/responsibilities/grants',{200},json={'organization_id':GOV_ORG_ID,'membership_id':APPROVER_MEMBERSHIP_ID,'responsibility':'authorization_approver','scope_kind':'project','project_id':pid,'reason':'Independent scanner E2E asset authorization approval duty.','idempotency_key':f'scanner-e2e-authorization-responsibility-{pid}'})
  if str(grant.get('membership_id') or '')!=APPROVER_MEMBERSHIP_ID or grant.get('responsibility')!='authorization_approver': raise RuntimeError(f'Authorization responsibility grant did not persist: {grant!r}')
- approver=requests.Session(); approver.verify=VERIFY; approver_csrf=csrf(approver); approver_headers={'X-CSRFToken':approver_csrf,'Referer':f'{BASE}/'}; req(approver,'POST',f'{DJANGO}/auth/login/',{200},json={'email':APPROVER_EMAIL,'password':APPROVER_PASSWORD},headers=approver_headers)
+ approver=requests.Session(); approver.verify=VERIFY; approver_csrf=csrf(approver); approver_headers={'X-CSRFToken':approver_csrf,'Referer':f'{BASE}/'}; req(approver,'POST',f'{DJANGO}/auth/login/',{200},json={'email':APPROVER_EMAIL,'password':APPROVER_PASSWORD},headers=approver_headers); approver_csrf=csrf(approver); approver_headers['X-CSRFToken']=approver_csrf; approver.headers.update(approver_headers)
  nmap_asset=asset(s,pid,'Nmap target','ip_address',{'host':TARGET},['e2e','nmap']); nmap_auth=authorize(s,approver,pid,nmap_asset,'nmap')
  masscan_asset=asset(s,pid,'Masscan target','network_range',{'cidr':MASSCAN_TARGET},['e2e','masscan']); masscan_auth=authorize(s,approver,pid,masscan_asset,'masscan')
  nuclei_asset=asset(s,pid,'Nuclei target','website',{'url':f'http://{TARGET}'},['e2e','nuclei']); nuclei_auth=authorize(s,approver,pid,nuclei_asset,'nuclei')
