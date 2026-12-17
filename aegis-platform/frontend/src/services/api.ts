@@ -9,6 +9,9 @@ export const api = axios.create({
   timeout: 30000,
   headers: { 'Content-Type': 'application/json' },
   withCredentials: true,
+  // Django names this cookie `csrftoken`; also send it for the configured
+  // cross-origin API, not only for Axios's default same-origin XSRF path.
+  withXSRFToken: true,
   xsrfCookieName: 'csrftoken',
   xsrfHeaderName: 'X-CSRFToken',
 })
@@ -24,6 +27,16 @@ export const normalizePlatformApiPath = (path: string) =>
 
 api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
   if (config.url) config.url = normalizePlatformApiPath(config.url)
+  const method = (config.method || 'get').toUpperCase()
+  if (!['GET', 'HEAD', 'OPTIONS', 'TRACE'].includes(method) && typeof document !== 'undefined') {
+    const cookie = document.cookie.split(';').map((part) => part.trim())
+      .find((part) => part.startsWith('csrftoken='))
+    if (cookie) {
+      const value = cookie.slice('csrftoken='.length)
+      try { config.headers.set('X-CSRFToken', decodeURIComponent(value)) }
+      catch { config.headers.set('X-CSRFToken', value) }
+    }
+  }
   return config
 }, (error) => Promise.reject(error))
 let isRefreshing = false
