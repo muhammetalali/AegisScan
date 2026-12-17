@@ -16,7 +16,7 @@ from django_project.scans.models import Scan, ScanEngine, ScanEngineExecution, S
 from django_project.vulnerabilities.models import Vulnerability
 from fastapi_app.services.authorization_guard import authorization_snapshot, require_bound_scan_authorization, revalidate_bound_authorization
 from fastapi_app.services.evidence_identity import evidence_id
-from fastapi_app.services.scanner_adapters import ScannerExecutionCancelled, validate_code_target
+from fastapi_app.services.scanner_adapters import ScannerExecutionCancelled, validate_code_target, validate_semgrep_local_path
 from fastapi_app.services.masscan_execution_provider import run_masscan_with_provider
 from fastapi_app.services.kali_masscan_provider import KaliMasscanProviderCancelled
 from fastapi_app.services.semgrep_execution_provider import run_semgrep_with_provider
@@ -174,7 +174,7 @@ def run_semgrep_scan(self,scan_id:str)->dict[str,Any]:
         if config.get('repo_url'):
             source,holder=_git_checkout(config)
         else:
-            source=validate_code_target(str(config.get('path') or (scan.config or {}).get('path') or target))
+            source=validate_semgrep_local_path(str(config.get('path') or (scan.config or {}).get('path') or target))
 
         result=run_semgrep_with_provider(
             source=source,

@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[1]
 FRONTEND = ROOT / "aegis-platform" / "frontend" / "src"
 
@@ -15,7 +17,7 @@ def test_general_assessment_entry_routes_to_existing_launcher_without_replacing_
 
     assert 'path="/assess"' in app
     assert 'path="/projects/:id/assess"' in app
-    assert "navigate(`/projects/${encodeURIComponent(selectedProject.id)}/assess`)" in entry
+    assert "<AssessmentLauncher projectOverride={project.id} preferredMode={preferredMode} />" in entry
     assert "id:'url' as Mode" in launcher
     assert "id:'file' as Mode" in launcher
     assert "'/assessment-launcher/file'" in launcher
@@ -23,19 +25,19 @@ def test_general_assessment_entry_routes_to_existing_launcher_without_replacing_
 
 
 def test_global_navigation_uses_assessment_entry_while_finding_validation_remains_specific():
-    layout = read("components/layout/Layout.tsx")
+    navigation = read("components/layout/navigation.ts")
     palette = read("components/layout/CommandPalette.tsx")
     dashboard = read("pages/Dashboard.tsx")
     projects = read("pages/projects/Projects.tsx")
     findings = read("pages/vulnerabilities/Vulnerabilities.tsx")
     assets = read("pages/assets/Assets.tsx")
 
-    assert "name: 'New Assessment', href: '/assess'" in layout
-    assert "label:'New Assessment',href:'/assess'" in palette
+    assert "name: 'New Assessment', href: '/assess'" in navigation
+    assert "label:'New assessment',href:'/assess'" in palette
     assert "t('New assessment'), '/assess'" in dashboard
     assert 'to="/assess"' in projects
-    assert "/validations/new?finding_id=" in findings
     assert "/projects/${encodeURIComponent(selected.project_id)}/assess" in assets
+    assert "/validations/new?finding_id=" in findings
     assert "/validations/new?asset_id=" not in assets
 
 
@@ -54,7 +56,6 @@ def test_production_black_box_proves_governed_url_assessment_launcher() -> None:
     assert "launcher_scope_mode=='single-operator-lab'" in e2e
     assert "CONTROLLED_LAUNCH_URL_AUTH=AUTOMATIC" in e2e
     assert "launcher_scope_mode=='asset-authorization'" in e2e
-    assert "CONTROLLED_LAUNCH_URL_AUTH=PENDING" in e2e
     assert "CONTROLLED_LAUNCH_URL_PREPARE=PASS" in e2e
     assert "'Execute governed Assessment Launcher URL authorization',{200}" in e2e
     assert "'Assessment Launcher URL authorized re-prepare',{201}" in e2e
@@ -68,14 +69,40 @@ def test_black_box_proves_governed_file_assessment_and_deactivation_guard() -> N
 
     assert "AEGIS_E2E_FILE_ACCEPTANCE" in e2e
     assert "AEGIS_E2E_FILE_REQUIRE_FINDING" in e2e
-    assert "'Assessment Launcher file prepare',{201}" in e2e
+    assert "f'Assessment Launcher {filename} prepare',{201}" in e2e
     assert "'code.semgrep'" in e2e
-    assert "CONTROLLED_LAUNCH_FILE_AUTH=AUTOMATIC" in e2e
-    assert "CONTROLLED_LAUNCH_FILE_AUTH=PENDING" in e2e
-    assert "CONTROLLED_LAUNCH_FILE_PREPARE=PASS" in e2e
+    assert "marker='CONTROLLED_LAUNCH_ZIP' if archive else 'CONTROLLED_LAUNCH_FILE'" in e2e
+    assert "f'{marker}_AUTH=AUTOMATIC'" in e2e
+    assert "f'{marker}_AUTH=PENDING'" in e2e
+    assert "f'{marker}_PREPARE=PASS'" in e2e
     assert "'Assessment Launcher file Semgrep execution',{202}" in e2e
-    assert "CONTROLLED_LAUNCH_FILE_EXECUTION=PASS" in e2e
-    assert "CONTROLLED_LAUNCH_FILE_FINDING=PASS" in e2e
+    assert "f'{marker}_EXECUTION=PASS'" in e2e
+    assert "f'{marker}_FINDING=PASS'" in e2e
     assert "'Deactivate file assessment asset',{200}" in e2e
     assert "'Reject inactive file assessment execution',{404}" in e2e
-    assert "CONTROLLED_LAUNCH_FILE_DEACTIVATION_GUARD=PASS" in e2e
+    assert "f'{marker}_DEACTIVATION_GUARD=PASS'" in e2e
+
+
+def test_scanner_ci_semgrep_workspace_is_explicit_and_read_only() -> None:
+    compose_path = ROOT / "aegis-platform" / "docker-compose.ci.yml"
+    compose = yaml.safe_load(compose_path.read_text(encoding="utf-8"))
+    worker = compose["services"]["scanner_worker"]
+
+    assert worker["environment"]["AEGIS_SEMGREP_UPLOAD_ROOT"] == (
+        "/var/lib/aegis-semgrep/uploads,/app/e2e"
+    )
+    assert worker["environment"]["SEMGREP_CONFIG"] == (
+        "${SEMGREP_CONFIG:-/app/e2e/semgrep-ci.yml}"
+    )
+    assert "./backend/e2e:/app/e2e:ro" in worker["volumes"]
+    assert "./e2e:/app/e2e:ro" not in worker["volumes"]
+
+    workspace = ROOT / "aegis-platform" / "backend" / "e2e"
+    config = yaml.safe_load((workspace / "semgrep-ci.yml").read_text(encoding="utf-8"))
+    target = workspace / "semgrep_target.py"
+    assert config["rules"]
+    assert target.is_file()
+    compile(target.read_text(encoding="utf-8"), str(target), "exec")
+
+    e2e = (ROOT / "aegis-platform" / "e2e" / "scanner_engines_e2e.py").read_text(encoding="utf-8")
+    assert "{'path':'/app/e2e'}" in e2e

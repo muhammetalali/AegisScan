@@ -25,9 +25,11 @@ PROVIDERS={'nvd':'https://services.nvd.nist.gov/rest/json/cves/2.0','osv':'https
 def ensure_project_tenant(project,user_id:str)->Organization:
     link=getattr(project,'tenant_link',None)
     if link:
+        if not link.organization.is_active: raise PermissionError('Project tenant organization is inactive')
         if not OrganizationMembership.objects.filter(organization=link.organization,user_id=user_id,is_active=True).exists(): raise PermissionError('User is not a member of the project tenant')
         return link.organization
     owner=project.owner; org,_=Organization.objects.get_or_create(slug=f'user-{owner.id}',defaults={'name':f"{owner.get_full_name() or owner.email} Organization",'owner':owner}); OrganizationMembership.objects.get_or_create(organization=org,user=owner,defaults={'role':OrganizationMembership.Role.OWNER})
+    if not org.is_active: raise PermissionError('Project tenant organization is inactive')
     from .models import TenantProject
     TenantProject.objects.get_or_create(project=project,defaults={'organization':org})
     if org.owner_id!=owner.id: raise PermissionError('Project tenant ownership mismatch')

@@ -18,7 +18,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from django_project.evidence.models import Evidence, FindingConfirmation, ValidationRun
 from django_project.vulnerabilities.models import Vulnerability, VulnerabilityNote
 from ..contracts.governed_actions import GovernedActionRequestView
-from ..core.dependencies import get_current_user, project_access_q
+from ..core.dependencies import get_current_user, project_access_q, require_permission
+from django_project.users.models import Permission
 from .governed_action_execution import translate_governed_action_error
 from ..services.finding_confirmation import list_confirmations
 from ..services.governed_action_executor import execute_governed_action
@@ -216,7 +217,7 @@ def _list_vulnerabilities(user_id: str, project_id: Optional[str], scan_id: Opti
 
 
 @router.get('/', response_model=List[VulnerabilityResponse])
-async def list_vulnerabilities(project_id: Optional[str] = None, scan_id: Optional[str] = None, severity: Optional[str] = None, status: Optional[str] = None, assigned_to: Optional[str] = None, search: Optional[str] = None, limit: int = Query(50, le=200), offset: int = Query(0, ge=0), user=Depends(get_current_user)):
+async def list_vulnerabilities(project_id: Optional[str] = None, scan_id: Optional[str] = None, severity: Optional[str] = None, status: Optional[str] = None, assigned_to: Optional[str] = None, search: Optional[str] = None, limit: int = Query(50, le=200), offset: int = Query(0, ge=0), user=Depends(require_permission(Permission.VULN_READ))):
     items = await _list_vulnerabilities(str(user.get('user_id')), project_id, scan_id, severity, status, assigned_to, search, limit, offset)
     return [await _serialize(item) for item in items]
 
@@ -227,10 +228,17 @@ def _get_vulnerability(vuln_id: UUID, user_id: str):
 
 
 @router.get('/{vuln_id}', response_model=VulnerabilityResponse)
-async def get_vulnerability(vuln_id: UUID, user=Depends(get_current_user)):
+async def get_vulnerability(vuln_id: UUID, user=Depends(require_permission(Permission.VULN_READ))):
     vulnerability = await _get_vulnerability(vuln_id, str(user.get('user_id')))
     if not vulnerability: raise HTTPException(status_code=404, detail='Vulnerability not found')
     return await _serialize(vulnerability)
+
+
+def _require_vuln_permission(user_id: str, permission: str) -> None:
+    from django_project.users.models import User
+    user = User.objects.filter(pk=user_id, is_active=True).first()
+    if not user or not user.has_permission(permission):
+        raise HTTPException(status_code=403, detail=f'Permission required: {permission}')
 
 
 @sync_to_async
@@ -238,16 +246,26 @@ def _update_vulnerability(vuln_id: UUID, user_id: str, update: VulnerabilityUpda
     vulnerability = Vulnerability.objects.filter(id=vuln_id).filter(project_access_q(user_id, relation='project')).first()
     if not vulnerability: return None
     if update.status is not None:
+        _require_vuln_permission(user_id, Permission.VULN_CHANGE_STATUS)
         allowed = {choice.value for choice in Vulnerability.Status}
         if update.status not in allowed: raise ValueError(f'invalid vulnerability status: {update.status}')
         _reject_direct_governed_status(update.status)
         vulnerability.status = update.status
     if update.assigned_to is not None:
+        _require_vuln_permission(user_id, Permission.VULN_ASSIGN)
         from django.contrib.auth import get_user_model
+        from django_project.projects.models import ProjectMembership
         assignee = get_user_model().objects.filter(pk=update.assigned_to, is_active=True).first()
         if not assignee: raise ValueError('assigned_to user not found')
+        project = vulnerability.project
+        is_project_owner = str(project.owner_id) == str(assignee.id)
+        is_project_member = ProjectMembership.objects.filter(project=project, user=assignee).exists()
+        if not is_project_owner and not is_project_member:
+            raise ValueError('assigned_to must be an active member of the project or its owner')
         vulnerability.assigned_to = assignee; vulnerability.assigned_at = datetime.now(timezone.utc)
-    if update.remediation is not None: vulnerability.remediation = update.remediation
+    if update.remediation is not None:
+        _require_vuln_permission(user_id, Permission.VULN_UPDATE)
+        vulnerability.remediation = update.remediation
     vulnerability.save(update_fields=['status', 'assigned_to', 'assigned_at', 'remediation', 'updated_at'])
     return vulnerability
 
@@ -268,7 +286,7 @@ def _add_note(vuln_id: UUID, user_id: str, content: str, is_private: bool):
 
 
 @router.post('/{vuln_id}/notes')
-async def add_note(vuln_id: UUID, content: str, is_private: bool = False, user=Depends(get_current_user)):
+async def add_note(vuln_id: UUID, content: str, is_private: bool = False, user=Depends(require_permission(Permission.VULN_ADD_NOTE))):
     if not content.strip(): raise HTTPException(status_code=400, detail='content is required')
     note = await _add_note(vuln_id, str(user.get('user_id')), content.strip(), is_private)
     if not note: raise HTTPException(status_code=404, detail='Vulnerability not found')
@@ -282,7 +300,7 @@ def _get_evidences(vuln_id: UUID, user_id: str):
 
 
 @router.get('/{vuln_id}/evidences')
-async def get_evidences(vuln_id: UUID, user=Depends(get_current_user)):
+async def get_evidences(vuln_id: UUID, user=Depends(require_permission(Permission.VULN_READ))):
     vulnerability, evidences = await _get_evidences(vuln_id, str(user.get('user_id')))
     if not vulnerability: raise HTTPException(status_code=404, detail='Vulnerability not found')
     return [{'id': str(e.id), 'scan_id': str(e.scan_id) if e.scan_id else None, 'asset_id': str(e.asset_id) if e.asset_id else None, 'finding_id': str(e.finding_id) if e.finding_id else None, 'source': e.source, 'evidence_type': e.evidence_type, 'sha256': e.sha256, 'metadata': e.metadata, 'collected_at': e.collected_at.astimezone(timezone.utc).isoformat()} for e in evidences]
@@ -344,7 +362,7 @@ async def create_finding_confirmation(
 
 
 @router.get('/{vuln_id}/confirmations', response_model=List[FindingConfirmationResponse])
-async def get_finding_confirmations(vuln_id: UUID, user=Depends(get_current_user)):
+async def get_finding_confirmations(vuln_id: UUID, user=Depends(require_permission(Permission.VULN_READ))):
     vulnerability = await _get_vulnerability(vuln_id, str(user.get('user_id')))
     if not vulnerability:
         raise HTTPException(status_code=404, detail='Vulnerability not found')
@@ -477,8 +495,29 @@ def _bulk_update(vuln_ids: List[str], user_id: str, update: VulnerabilityUpdate)
     if update.status is not None and update.status not in allowed: raise ValueError(f'invalid vulnerability status: {update.status}')
     _reject_direct_governed_status(update.status)
     qs = Vulnerability.objects.filter(id__in=vuln_ids).filter(project_access_q(user_id, relation='project')).distinct(); values={}
-    if update.status is not None: values['status']=update.status
-    if update.remediation is not None: values['remediation']=update.remediation
+    if update.status is not None:
+        _require_vuln_permission(user_id, Permission.VULN_CHANGE_STATUS)
+        values['status']=update.status
+    if update.remediation is not None:
+        _require_vuln_permission(user_id, Permission.VULN_UPDATE)
+        values['remediation']=update.remediation
+    if update.assigned_to is not None:
+        _require_vuln_permission(user_id, Permission.VULN_ASSIGN)
+        from django.contrib.auth import get_user_model
+        from django_project.projects.models import ProjectMembership
+        assignee = get_user_model().objects.filter(pk=update.assigned_to, is_active=True).first()
+        if not assignee: raise ValueError('assigned_to user not found')
+        project_ids = set(qs.values_list('project_id', flat=True))
+        for project_id in project_ids:
+            from django_project.projects.models import Project
+            project = Project.objects.filter(pk=project_id).first()
+            if project is None: continue
+            is_project_owner = str(project.owner_id) == str(assignee.id)
+            is_project_member = ProjectMembership.objects.filter(project=project, user=assignee).exists()
+            if not is_project_owner and not is_project_member:
+                raise ValueError('assigned_to must be an active member of the project or its owner')
+        values['assigned_to_id'] = assignee.id
+        values['assigned_at'] = datetime.now(timezone.utc)
     if values: values['updated_at']=datetime.now(timezone.utc); return qs.update(**values)
     return 0
 

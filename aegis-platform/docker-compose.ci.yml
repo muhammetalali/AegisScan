@@ -31,10 +31,16 @@ services:
       ALLOW_SINGLE_LABEL_SCAN_TARGETS: "1"
       SEMGREP_CONFIG: ${SEMGREP_CONFIG:-/app/e2e/semgrep-ci.yml}
   scanner_worker:
+    volumes:
+      # Preserve the purpose-built CI rules and target under backend/e2e.
+      # Mounting the top-level harness here would shadow semgrep-ci.yml.
+      - ./backend/e2e:/app/e2e:ro
     environment:
       AUTHORIZED_SCAN_TARGETS: ${AUTHORIZED_SCAN_TARGETS:-aegis-scan-target}
       ALLOW_SINGLE_LABEL_SCAN_TARGETS: "1"
       SEMGREP_CONFIG: ${SEMGREP_CONFIG:-/app/e2e/semgrep-ci.yml}
+      # Keep managed uploads working while explicitly allowing the CI fixture.
+      AEGIS_SEMGREP_UPLOAD_ROOT: /var/lib/aegis-semgrep/uploads,/app/e2e
   browser_worker:
     environment:
       AUTHORIZED_SCAN_TARGETS: ${AUTHORIZED_SCAN_TARGETS:-aegis-scan-target}

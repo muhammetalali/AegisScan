@@ -54,3 +54,15 @@ def test_executive_snapshot_uses_database_state():
     snapshot=executive_snapshot(project,org)
     assert snapshot.organization_id == org.id
     assert snapshot.project_id == project.id
+
+
+
+@pytest.mark.django_db
+def test_inactive_project_tenant_is_rejected():
+    user=User.objects.create_user(email='inactive-tenant@example.invalid',password='Strong-Test-Password-123!')
+    project=Project.objects.create(name='Inactive Tenant',slug='inactive-tenant',owner=user)
+    org=ensure_project_tenant(project,str(user.id))
+    org.is_active=False
+    org.save(update_fields=['is_active'])
+    with pytest.raises(PermissionError,match='inactive'):
+        ensure_project_tenant(project,str(user.id))
