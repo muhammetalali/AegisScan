@@ -294,7 +294,8 @@ def test_production_validation_target_is_internal_only_and_explicitly_authorized
     assert "ports" not in scan_target
 
     text = PROD_COMPOSE.read_text(encoding="utf-8")
-    assert "ALLOW_SINGLE_LABEL_SCAN_TARGETS" not in text
+    assert 'ALLOW_SINGLE_LABEL_SCAN_TARGETS: "0"' in text
+    assert 'ALLOW_SINGLE_LABEL_SCAN_TARGETS: ${ALLOW_SINGLE_LABEL_SCAN_TARGETS:-1}' not in text
     assert "aegis-scan-target" not in text
     assert 'SCANNER_EGRESS_PRIVATE_TARGETS: "${SCANNER_EGRESS_PRIVATE_TARGETS:-},aegis-scan-target"' not in text
 
