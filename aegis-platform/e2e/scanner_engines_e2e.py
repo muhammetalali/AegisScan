@@ -74,4 +74,9 @@ def main()->int:
  print('SCANNER_ENGINES_REAL_E2E=PASS');print(f'project_id={pid}');print(results);return 0
 if __name__=='__main__':
  try:raise SystemExit(main())
- except Exception as exc:print(f'SCANNER_ENGINES_REAL_E2E=FAIL: {exc}',file=sys.stderr);raise
+ except Exception as exc:
+  message=f'SCANNER_ENGINES_REAL_E2E=FAIL: {type(exc).__name__}: {exc}'
+  if os.getenv('GITHUB_ACTIONS'):
+   annotation=message.replace('%','%25').replace('\r','%0D').replace('\n','%0A')[:6000]
+   print(f'::error::{annotation}',file=sys.stderr,flush=True)
+  print(message,file=sys.stderr,flush=True);raise
