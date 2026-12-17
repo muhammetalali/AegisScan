@@ -1,12 +1,17 @@
 from __future__ import annotations
 
-import hmac
 from collections.abc import Iterable
 from typing import Any
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
+from django.middleware.csrf import (
+    CSRF_SECRET_LENGTH,
+    InvalidTokenFormat,
+    _check_token_format,
+    _does_token_match,
+)
 
 
 class CookieCSRFMiddleware:
@@ -61,7 +66,17 @@ class CookieCSRFMiddleware:
     def _double_submit_valid(self, request: Request) -> bool:
         cookie_token = request.cookies.get(self.csrf_cookie_name, '')
         header_token = request.headers.get(self.csrf_header_name, '')
-        return bool(cookie_token and header_token) and hmac.compare_digest(cookie_token, header_token)
+        if not cookie_token or len(cookie_token) != CSRF_SECRET_LENGTH:
+            return False
+        try:
+            _check_token_format(cookie_token)
+            _check_token_format(header_token)
+        except InvalidTokenFormat:
+            return False
+        # Django's /auth/csrf/ endpoint returns a masked token while the cookie
+        # retains the raw secret. Use Django's own compatible comparison so a
+        # valid browser token is unmasked before the constant-time comparison.
+        return _does_token_match(header_token, cookie_token)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope['type'] != 'http' or scope.get('method', 'GET').upper() in self.SAFE_METHODS:

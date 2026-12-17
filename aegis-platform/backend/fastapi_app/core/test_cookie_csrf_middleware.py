@@ -38,7 +38,7 @@ def client():
 
 def cookie_client(client):
     client.cookies.set('aegis_access', 'cookie-access-token')
-    client.cookies.set('csrftoken', 'expected-csrf-token')
+    client.cookies.set('csrftoken', 'expectedcsrftoken32charactersabc')
     return client
 
 
@@ -46,7 +46,7 @@ def test_cross_origin_cookie_mutation_rejected_even_with_matching_token(client):
     client = cookie_client(client)
     response = client.post(
         '/mutate',
-        headers={'Origin': 'https://attacker.example', 'X-CSRFToken': 'expected-csrf-token'},
+        headers={'Origin': 'https://attacker.example', 'X-CSRFToken': 'expectedcsrftoken32charactersabc'},
     )
     assert response.status_code == 403
     assert client.app_calls == []
@@ -72,7 +72,7 @@ def test_cookie_mutation_rejects_mismatched_double_submit_token(client):
 @pytest.mark.parametrize('origin', ['https://app.example', None])
 def test_cookie_mutation_accepts_valid_double_submit_token(client, origin):
     client = cookie_client(client)
-    headers = {'X-CSRFToken': 'expected-csrf-token'}
+    headers = {'X-CSRFToken': 'expectedcsrftoken32charactersabc'}
     if origin:
         headers['Origin'] = origin
     response = client.post('/mutate', headers=headers)
@@ -84,9 +84,26 @@ def test_cookie_mutation_accepts_same_origin_and_django_cookie_name(client):
     client = cookie_client(client)
     response = client.post(
         '/mutate',
-        headers={'Origin': 'http://testserver', 'X-CSRFToken': 'expected-csrf-token'},
+        headers={'Origin': 'http://testserver', 'X-CSRFToken': 'expectedcsrftoken32charactersabc'},
     )
     assert response.status_code == 200
+
+
+def test_cookie_mutation_accepts_django_masked_double_submit_token(client):
+    from django.middleware.csrf import _mask_cipher_secret
+
+    client = cookie_client(client)
+    masked = _mask_cipher_secret('expectedcsrftoken32charactersabc')
+    response = client.post('/mutate', headers={'X-CSRFToken': masked})
+    assert response.status_code == 200
+    assert client.app_calls == ['mutate']
+
+
+def test_cookie_mutation_rejects_malformed_masked_token_without_raising(client):
+    client = cookie_client(client)
+    response = client.post('/mutate', headers={'X-CSRFToken': '!' * 64})
+    assert response.status_code == 403
+    assert client.app_calls == []
 
 
 def test_bearer_jwt_mutation_does_not_require_csrf_even_with_cookie_present(client):
