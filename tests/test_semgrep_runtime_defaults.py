@@ -48,7 +48,7 @@ def test_semgrep_partial_execution_persists_stderr():
     semgrep = source.split(
         "def run_semgrep_scan(self,scan_id:str)->dict[str,Any]:", 1
     )[1]
-    assert "execution.error_message=result.stderr if result.exit_code!=0 else ''" in semgrep
+    assert "execution.error_message='' if semgrep_succeeded else result.stderr" in semgrep
     assert "'evidences_collected','error_message','result_data','updated_at'" in semgrep
 
 
@@ -63,3 +63,13 @@ def test_semgrep_canary_normalizes_successful_finding_exit_codes():
     assert '"legacy_accepted": [0, 1]' in reality
     assert "'candidate_finding_exit_code':0" in workflow
     assert "'legacy_finding_exit_codes':[0,1]" in workflow
+
+
+def test_semgrep_blocking_findings_are_completed_not_partial():
+    source = ADVANCED_SCANS.read_text(encoding="utf-8")
+    semgrep = source.split(
+        "def run_semgrep_scan(self,scan_id:str)->dict[str,Any]:", 1
+    )[1]
+    assert "semgrep_succeeded = result.exit_code in {0, 1}" in semgrep
+    assert "if semgrep_succeeded" in semgrep
+    assert "scan.status=Scan.Status.COMPLETED if semgrep_succeeded else Scan.Status.PARTIAL" in semgrep
