@@ -252,6 +252,9 @@ def run_semgrep_scan(self,scan_id:str)->dict[str,Any]:
             state_getter=lambda:runtime_state(scan_id),
         )
         observations=_semgrep_findings(result.stdout)
+        # Semgrep returns 1 for blocking findings after a successful scan.
+        # Only other non-zero codes represent an execution failure.
+        semgrep_succeeded = result.exit_code in {0, 1}
         provider_lineage={
             'provider_routing':result.routing,
             'runtime_provenance':result.runtime,
@@ -341,14 +344,14 @@ def run_semgrep_scan(self,scan_id:str)->dict[str,Any]:
 
             execution.status=(
                 ScanEngineExecution.ExecutionStatus.COMPLETED
-                if result.exit_code==0
+                if semgrep_succeeded
                 else ScanEngineExecution.ExecutionStatus.FAILED
             )
             execution.progress=100
             execution.completed_at=now
             execution.findings_found=len(findings)
             execution.evidences_collected=1
-            execution.error_message=result.stderr if result.exit_code!=0 else ''
+            execution.error_message='' if semgrep_succeeded else result.stderr
             execution.result_data={
                 'tool':'semgrep',
                 'source':source,
@@ -362,7 +365,7 @@ def run_semgrep_scan(self,scan_id:str)->dict[str,Any]:
                 'status','progress','completed_at','findings_found',
                 'evidences_collected','error_message','result_data','updated_at',
             ])
-            scan.status=Scan.Status.COMPLETED if result.exit_code==0 else Scan.Status.PARTIAL
+            scan.status=Scan.Status.COMPLETED if semgrep_succeeded else Scan.Status.PARTIAL
             scan.progress=100
             scan.completed_at=now
             scan.findings_count=len(findings)
