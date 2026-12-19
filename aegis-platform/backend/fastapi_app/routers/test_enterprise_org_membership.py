@@ -11,7 +11,7 @@ from fastapi_app.core import dependencies as core_dependencies
 from fastapi_app.main import app
 
 
-@pytest.mark.django_db(transaction=True, serialized_rollback=True)
+@pytest.mark.django_db(transaction=True)
 def test_organization_owner_can_add_distinct_active_approver_member():
     owner = User.objects.create_user(
         email='org-owner@example.invalid',
@@ -57,7 +57,7 @@ def test_organization_owner_can_add_distinct_active_approver_member():
         app.dependency_overrides.clear()
 
 
-@pytest.mark.django_db(transaction=True, serialized_rollback=True)
+@pytest.mark.django_db(transaction=True)
 def test_non_admin_organization_member_cannot_add_members():
     owner = User.objects.create_user(
         email='org-owner-deny@example.invalid',
