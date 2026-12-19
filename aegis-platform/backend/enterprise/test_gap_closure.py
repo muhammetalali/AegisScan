@@ -18,7 +18,7 @@ from fastapi_app.services.enterprise_gap_closure import (
 
 
 def _fixture():
-    user=User.objects.create_user(username='gap-user',email='gap@example.com',password='Passw0rd!gap')
+    user=User.objects.create_user(email='gap@example.com',password='Passw0rd!gap')
     project=Project.objects.create(name='Gap Project',slug='gap-project',owner=user)
     organization=Organization.objects.create(name='Gap Org',slug='gap-org',owner=user)
     TenantProject.objects.create(organization=organization,project=project)
