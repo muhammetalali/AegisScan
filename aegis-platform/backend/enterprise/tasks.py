@@ -97,7 +97,7 @@ def deliver_scheduled_report(self, recipient_delivery_id: str):
     redelivered=bool((getattr(self.request,'delivery_info',None) or {}).get('redelivered'))
     stale_before=timezone.now()-timedelta(minutes=10)
     with transaction.atomic():
-        delivery=ReportRecipientDelivery.objects.select_for_update().select_related('execution__schedule','execution__report').get(pk=recipient_delivery_id)
+        delivery=ReportRecipientDelivery.objects.select_related('execution__schedule','execution__report').select_for_update(of=('self',)).get(pk=recipient_delivery_id)
         if delivery.status==ReportRecipientDelivery.Status.SENT:
             return {'status':'sent','delivery_id':recipient_delivery_id,'message_id':delivery.message_id,'artifact_sha256':delivery.artifact_sha256,'replayed':True}
         if delivery.status==ReportRecipientDelivery.Status.SENDING and delivery.updated_at>=stale_before and not redelivered:
@@ -385,6 +385,7 @@ def dispatch_due_integration_syncs(limit: int = 100):
             result=sync_external_integration_task.delay(str(integration.id),str(link.project_id),str(integration.created_by_id))
             queued.append({'integration_id':str(integration.id),'project_id':str(link.project_id),'task_id':result.id})
     return {'queued':len(queued),'deliveries':queued}
+
 
 @shared_task(name='enterprise.run_continuous_assurance')
 def run_continuous_assurance(execution_id: str):
