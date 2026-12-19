@@ -17,9 +17,11 @@ os.environ.setdefault("DJANGO_SETTINGS_MODULE", "django_project.settings")
 
 @pytest.fixture(autouse=True)
 def close_django_connections_after_test():
-    """Close the current thread's Django DB connection after every test."""
+    """Close only connections that are not owned by an active TestCase transaction."""
     yield
-    connections.close_all()
+    for connection in connections.all():
+        if not connection.in_atomic_block:
+            connection.close()
 
 
 @pytest.fixture(scope="session", autouse=True)
